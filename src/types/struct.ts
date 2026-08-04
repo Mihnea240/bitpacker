@@ -1,6 +1,10 @@
 import { DataType } from "./type.js";
 
 export class Struct<TFields extends Record<string, DataType> = Record<string, DataType>> extends DataType {
+    static readonly kind: string = 'struct';
+    override getKind(): string {
+        return Struct.kind;
+    }
     SIZE: number = 0;
     offset: number = 0;
     fields: TFields;

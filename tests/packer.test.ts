@@ -376,6 +376,14 @@ describe("BitPacker Memory Layout & Offset Accuracy Test Suite", () => {
         expect(view.s12).toBe(-1000);
         expect(view.f16).toBe(-15.5);
         expect(Math.abs(view.f32 - 3.14159265)).toBeLessThan(0.00001);
+
+        // Verify exact memory representation (MSB-first, little-endian):
+        // Bucket 0: (s8 @ 24..31: 0x85) | (s12 @ 12..23: 0xC18) = 0x85C18000
+        expect(readUint32LE(buffer, 0)).toBe(0x85C18000);
+        // Bucket 1: (f16 @ 16..31: 0xCBC0) = 0xCBC00000
+        expect(readUint32LE(buffer, 4)).toBe(0xCBC00000);
+        // Bucket 2: (f32 @ 0..31: 0x40490FDB) = 0x40490FDB
+        expect(readUint32LE(buffer, 8)).toBe(0x40490FDB);
     });
 
     it("verifies TSL Packer AST generation for signed bits and floats", () => {
@@ -407,5 +415,11 @@ describe("BitPacker Memory Layout & Offset Accuracy Test Suite", () => {
         expect(tslView.s12).toBeDefined();
         expect(tslView.f16).toBeDefined();
         expect(tslView.f32).toBeDefined();
+
+        // Verify dedicated TSL type-specific getter methods
+        expect(tslPacker.getBit(schema.fields.s8, 0)).toBeDefined();
+        expect(tslPacker.getSignedBit(schema.fields.s12, 8)).toBeDefined();
+        expect(tslPacker.getFloat16(schema.fields.f16, 32)).toBeDefined();
+        expect(tslPacker.getFloat32(schema.fields.f32, 64)).toBeDefined();
     });
 });

@@ -1,8 +1,11 @@
+import { uintBitsToFloat, unpackHalf2x16 } from "three/tsl";
+import { ArrayNode } from "three/webgpu";
 import { InferTSLType } from "../inference.js";
+import { extractBits } from "../nodes/ExtractBitsNode.js";
+import { Bit, Float16, Float32, SignedBit } from "../types/bit.js";
 import { Struct } from "../types/struct.js";
 import { ArrayType, DataType } from "../types/type.js";
 
-import type ArrayNode from "three/src/nodes/core/ArrayNode.js";
 import type Node from "three/src/nodes/core/Node.js";
 
 export class TSLPacker<T extends Struct<any> = Struct<any>> {
@@ -24,10 +27,11 @@ export class TSLPacker<T extends Struct<any> = Struct<any>> {
     }
 
     createProxy(type: DataType, offset: Node<"uint"> | number) {
-        if (type instanceof Struct) {
-            return this.structProxy(type, offset);
-        } else if (type instanceof ArrayType) {
-            return this.arrayProxy(type, offset);
+        const kind = type.getKind();
+        if (kind === 'struct') {
+            return this.structProxy(type as Struct, offset);
+        } else if (kind === 'array') {
+            return this.arrayProxy(type as ArrayType, offset);
         }
     }
 
@@ -48,7 +52,7 @@ export class TSLPacker<T extends Struct<any> = Struct<any>> {
                     return proxy;
                 }
 
-                const val = this.getUint(field, newOffset);
+                const val = this.get(field, newOffset);
                 cache[prop] = val;
                 return val;
             }
@@ -74,7 +78,7 @@ export class TSLPacker<T extends Struct<any> = Struct<any>> {
                         const elemOffset = this.getArrayElementRelativeOffset(array, index);
                         const newOffset = this.add(offset, elemOffset);
                         const proxy = this.createProxy(array.elementType, newOffset);
-                        const result = proxy || this.getUint(array.elementType, newOffset);
+                        const result = proxy || this.get(array.elementType, newOffset);
 
                         if (isNumber) {
                             staticCache[index] = result;
@@ -94,7 +98,7 @@ export class TSLPacker<T extends Struct<any> = Struct<any>> {
                 const elemOffset = this.getArrayElementRelativeOffset(array, index);
                 const newOffset = this.add(offset, elemOffset);
                 const proxy = this.createProxy(array.elementType, newOffset);
-                const result = proxy || this.getUint(array.elementType, newOffset);
+                const result = proxy || this.get(array.elementType, newOffset);
 
                 staticCache[index] = result;
                 return result;
@@ -118,10 +122,24 @@ export class TSLPacker<T extends Struct<any> = Struct<any>> {
         return term1.add(term2);
     }
 
-    getUint(ui: DataType, offset: Node<"uint"> | number): Node<"uint"> {
-        const SIZE = ui.SIZE;
-        const mask = SIZE === 32 ? 0xFFFFFFFF : (1 << SIZE) - 1;
+    get(type: DataType, offset: Node<"uint"> | number): Node<any> {
+        const kind = type.getKind();
+        switch (kind) {
+            case 'bit':
+                return this.getBit(type as Bit, offset);
+            case 'signed-bit':
+                return this.getSignedBit(type as SignedBit, offset);
+            case 'float16':
+                return this.getFloat16(type as Float16, offset);
+            case 'float32':
+                return this.getFloat32(type as Float32, offset);
+            default:
+                throw new Error(`Unsupported TSL type: ${kind}`);
+        }
+    }
 
+    private getBucketAndShift(ui: DataType, offset: Node<"uint"> | number) {
+        const SIZE = ui.SIZE;
         let bucketIndex;
         let offsetInBucket;
 
@@ -146,8 +164,29 @@ export class TSLPacker<T extends Struct<any> = Struct<any>> {
             shift = offsetInBucket;
         }
 
-        const shiftedData = data.shiftRight(shift);
-        return shiftedData.bitAnd(mask);
+        return { data, shift };
+    }
+
+    getBit(ui: Bit, offset: Node<"uint"> | number): Node<any> {
+        const { data, shift } = this.getBucketAndShift(ui, offset);
+        return extractBits(data, shift, ui.SIZE, false);
+    }
+
+    getSignedBit(ui: SignedBit, offset: Node<"uint"> | number): Node<any> {
+        const { data, shift } = this.getBucketAndShift(ui, offset);
+        return extractBits(data, shift, ui.SIZE, true);
+    }
+
+    getFloat16(ui: Float16, offset: Node<"uint"> | number): Node<any> {
+        const { data, shift } = this.getBucketAndShift(ui, offset);
+        const bits = extractBits(data, shift, ui.SIZE, false);
+        return (unpackHalf2x16(bits) as any).x;
+    }
+
+    getFloat32(ui: Float32, offset: Node<"uint"> | number): Node<any> {
+        const { data, shift } = this.getBucketAndShift(ui, offset);
+        const bits = extractBits(data, shift, ui.SIZE, false);
+        return uintBitsToFloat(bits);
     }
 
     private add(a: Node<"uint"> | number, b: Node<"uint"> | number): Node<"uint"> | number {

@@ -1,4 +1,8 @@
 export class DataType {
+    static readonly kind: string = 'unknown';
+    getKind(): string {
+        return DataType.kind;
+    }
     SIZE: number = 0;
     offset: number = 0;
 
@@ -28,6 +32,10 @@ export class DataType {
 }
 
 export class ArrayType<TElem extends DataType = DataType> extends DataType {
+    static readonly kind: string = 'array';
+    override getKind(): string {
+        return ArrayType.kind;
+    }
     readonly elementType: TElem;
     readonly length: number;
 
