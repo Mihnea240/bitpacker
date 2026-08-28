@@ -1,8 +1,6 @@
-export * from "./inference.js";
-export * from "./types/allign.js";
-export * from "./types/bit.js";
-export * from "./types/struct.js";
-export * from "./types/type.js";
-export * from "./views/cpu.js";
-export * from "./views/tsl.js";
-
+export * from "./cpu/index";
+export * from "./inference";
+export * from "./tsl/index";
+export * from "./types/bit";
+export * from "./types/struct";
+export * from "./types/type";

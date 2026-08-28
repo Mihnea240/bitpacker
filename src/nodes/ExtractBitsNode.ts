@@ -1,7 +1,7 @@
-import type Node from 'three/src/nodes/core/Node.js';
-import type NodeBuilder from 'three/src/nodes/core/NodeBuilder.js';
-import TempNode from 'three/src/nodes/core/TempNode.js';
-import { uint } from 'three/src/nodes/TSL.js';
+import { uint } from 'three/tsl';
+import type { Node, NodeBuilder } from 'three/webgpu';
+import { TempNode } from 'three/webgpu';
+
 
 export class ExtractBitsNode extends TempNode {
     public valNode: Node;

@@ -1,9 +1,8 @@
-import { DataType } from "./type.js";
+import { DataType, DataTypeKind } from "./type";
 
 export class Struct<TFields extends Record<string, DataType> = Record<string, DataType>> extends DataType {
-    static readonly kind: string = 'struct';
-    override getKind(): string {
-        return Struct.kind;
+    override getKind(): DataTypeKind {
+        return DataTypeKind.Struct;
     }
     SIZE: number = 0;
     offset: number = 0;
@@ -27,6 +26,7 @@ export class Struct<TFields extends Record<string, DataType> = Record<string, Da
 
         this.offset = firstOffset ?? baseOffset;
         this.SIZE = currentOffset - this.offset;
+        this.mask = 0;
     }
 
     override clone(): this {

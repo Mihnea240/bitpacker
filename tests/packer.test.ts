@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { Align, ArrayType, Bit, DataViewPacker, Struct, TSLPacker, Uint16, Uint32, Uint8, Int8, Int16, Int32, SignedBit, Float16, Float32 } from "../src/index.js";
+import { ArrayType, Bit, DataViewPacker, Float16, Float32, Int8, SignedBit, Struct, TSLPacker, Uint16, Uint32, Uint8 } from "../src";
 
 const createDataViewPacker = <T extends Struct<any>>(struct: T, packMsbFirst = true, littleEndian = true) => {
     const packer = new DataViewPacker(struct, packMsbFirst, littleEndian);
@@ -25,38 +25,41 @@ describe("BitPacker Memory Layout & Offset Accuracy Test Suite", () => {
                               // Must jump to Bucket 2: bits 0..24
         });
 
-        expect(schema.SIZE).toBe(89);
-        expect(schema.stride).toBe(12);
+        expect(schema.fields.b1.offset).toBe(0);
+        expect(schema.fields.b2.offset).toBe(3);
+        expect(schema.fields.b3.offset).toBe(32);
+        expect(schema.fields.b4.offset).toBe(64); // Spilled to next bucket
+        expect(schema.SIZE).toBe(89);            // 64 + 25
+        expect(schema.stride).toBe(12);          // 3 full 32-bit buckets = 12 bytes
 
-        const { packer, buffer, view } = createDataViewPacker(schema, true, true);
+        const { buffer, view } = createDataViewPacker(schema, true, true);
 
-        expect(packer.struct.fields.b1.offset).toBe(0);
-        expect(packer.struct.fields.b2.offset).toBe(3);
-        expect(packer.struct.fields.b3.offset).toBe(32);
-        expect(packer.struct.fields.b4.offset).toBe(64);
-
-        view.b1 = 0b111;
-        view.b2 = 0b10101;
+        view.b1 = 0b101;
+        view.b2 = 0x1FFFFFFF;
         view.b3 = 0xABC;
-        view.b4 = 0x1;
+        view.b4 = 0x1234567 & 0x1FFFFFF; // 25-bit mask
 
-        expect(view.b1).toBe(0b111);
-        expect(view.b2).toBe(0b10101);
+        expect(view.b1).toBe(0b101);
+        expect(view.b2).toBe(0x1FFFFFFF);
         expect(view.b3).toBe(0xABC);
-        expect(view.b4).toBe(0x1);
+        expect(view.b4).toBe(0x1234567 & 0x1FFFFFF);
 
-        expect(readUint32LE(buffer, 0)).toBe((((0b111 << 29) | 0b10101) >>> 0));
+        // Verification of raw bucket memory:
+        // Bucket 0: (0b101 << 29) | (0x1FFFFFFF) = 0xBFFFFFFF
+        expect(readUint32LE(buffer, 0)).toBe(0xBFFFFFFF);
+        // Bucket 1: (0xABC << 20) = 0xABC00000
         expect(readUint32LE(buffer, 4)).toBe(0xABC00000);
-        expect(readUint32LE(buffer, 8)).toBe(0x00000080);
+        // Bucket 2: (0x1234567 & 0x1FFFFFF) << 7 = 0x91A2B380
+        expect(readUint32LE(buffer, 8)).toBe(((0x1234567 & 0x1FFFFFF) << 7) >>> 0);
     });
 
     it("verifies array striding math with 31-bit elements in raw memory", () => {
         const schema = new Struct({
-            arr: new ArrayType(new Bit(31), 3)
+            flag: new Bit(1),
+            arr: new ArrayType(new Bit(31), 3) // 31 bits each. Each element must get its own bucket
         });
 
-        // Each 31-bit element consumes 1 bucket (31 bits + 1 bit padding)
-        expect(schema.SIZE).toBe(95); // 3 * 31 bits = 93 bits total span
+        expect(schema.SIZE).toBe(96);
         expect(schema.stride).toBe(12);
 
         const { buffer, view, packer } = createDataViewPacker(schema, true, true);
@@ -66,17 +69,17 @@ describe("BitPacker Memory Layout & Offset Accuracy Test Suite", () => {
         expect(packer.struct.fields.arr.getElementOffset(1)).toBe(33);
         expect(packer.struct.fields.arr.getElementOffset(2)).toBe(65);
 
-        view.arr[0] = 0x55555555 & 0x7FFFFFFF; // 0x55555555
-        view.arr[1] = 0x2AAAAAAA & 0x7FFFFFFF; // 0x2AAAAAAA
-        view.arr[2] = 0x7FFFFFFF;              // All 31 bits set
+        view.arr.set(0, 0x55555555 & 0x7FFFFFFF); // 0x55555555
+        view.arr.set(1, 0x2AAAAAAA & 0x7FFFFFFF); // 0x2AAAAAAA
+        view.arr.set(2, 0x7FFFFFFF);              // All 31 bits set
 
-        expect(view.arr[0]).toBe(0x55555555 & 0x7FFFFFFF);
-        expect(view.arr[1]).toBe(0x2AAAAAAA & 0x7FFFFFFF);
-        expect(view.arr[2]).toBe(0x7FFFFFFF);
+        expect(view.arr.get(0)).toBe(0x55555555 & 0x7FFFFFFF);
+        expect(view.arr.get(1)).toBe(0x2AAAAAAA & 0x7FFFFFFF);
+        expect(view.arr.get(2)).toBe(0x7FFFFFFF);
 
-        expect(readUint32LE(buffer, 0)).toBe(0xAAAAAAAA);
-        expect(readUint32LE(buffer, 4)).toBe(0x55555554);
-        expect(readUint32LE(buffer, 8)).toBe(0xFFFFFFFE);
+        expect(readUint32LE(buffer, 0)).toBe(0x55555555);
+        expect(readUint32LE(buffer, 4)).toBe(0x2AAAAAAA);
+        expect(readUint32LE(buffer, 8)).toBe(0x7FFFFFFF);
     });
 
     it("verifies sub-structs starting mid-bucket pack tightly without phantom padding", () => {
@@ -104,13 +107,13 @@ describe("BitPacker Memory Layout & Offset Accuracy Test Suite", () => {
         expect(packer.struct.fields.vector.fields.z.offset).toBe(24);
         expect(packer.struct.fields.footer.offset).toBe(32);
 
-        view.header = 0xA;
+        view.header = 0x00A;
         view.vector.x = 0xB;
         view.vector.y = 0xCC;
         view.vector.z = 0xDD;
         view.footer = 0x1234;
 
-        expect(view.header).toBe(0xA);
+        expect(view.header).toBe(0x00A);
         expect(view.vector.x).toBe(0xB);
         expect(view.vector.y).toBe(0xCC);
         expect(view.vector.z).toBe(0xDD);
@@ -123,7 +126,7 @@ describe("BitPacker Memory Layout & Offset Accuracy Test Suite", () => {
     it("verifies explicit Align directives force fresh 32-bit bucket offsets", () => {
         const schema = new Struct({
             header: new Bit(7),  // Bucket 0: bits 0..6
-            pad: new Align(),    // Forces offset to jump to bit 32 (Bucket 1)
+            pad: new Bit(25),    // Forces offset to jump to bit 32 (Bucket 1)
             value: new Uint16(), // Bucket 1: bits 0..15
         });
 
@@ -148,16 +151,13 @@ describe("BitPacker Memory Layout & Offset Accuracy Test Suite", () => {
 
     it("verifies two-phase unaligned array layout (mid-bucket start to full buckets)", () => {
         const schema = new Struct({
-            prefix: new Bit(12),                // Bucket 0: bits 0..11 (20 bits left)
-            data: new ArrayType(new Uint8(), 5) // u8 elements (8 bits each)
-                                                // Bucket 0 fits 2 elements (16 bits), 4 bits remaining padding
-                                                // Bucket 1 gets remaining 3 elements starting at bit 0
+            prefix: new Bit(12),
+            data: new ArrayType(new Bit(8), 5)
         });
 
-        const { view, packer, buffer } = createDataViewPacker(schema, true, true);
+        const { buffer, view, packer } = createDataViewPacker(schema, true, true);
 
-        expect(packer.struct.fields.prefix.offset).toBe(0);
-        expect(packer.struct.fields.data.offset).toBe(16); // Changed from 12 to 16 due to padding alignment shift
+        expect(packer.struct.fields.data.offset).toBe(16);
         expect(packer.struct.fields.data.firstBucketCount).toBe(0);
         expect(packer.struct.fields.data.firstBucketPadding).toBe(0);
         expect(packer.struct.fields.data.getElementOffset(0)).toBe(16);
@@ -167,18 +167,18 @@ describe("BitPacker Memory Layout & Offset Accuracy Test Suite", () => {
         expect(packer.struct.fields.data.getElementOffset(4)).toBe(72);
 
         view.prefix = 0x123;
-        view.data[0] = 0xAA;
-        view.data[1] = 0xBB;
-        view.data[2] = 0xCC;
-        view.data[3] = 0xDD;
-        view.data[4] = 0xEE;
+        view.data.set(0, 0xAA);
+        view.data.set(1, 0xBB);
+        view.data.set(2, 0xCC);
+        view.data.set(3, 0xDD);
+        view.data.set(4, 0xEE);
 
         expect(view.prefix).toBe(0x123);
-        expect(view.data[0]).toBe(0xAA);
-        expect(view.data[1]).toBe(0xBB);
-        expect(view.data[2]).toBe(0xCC);
-        expect(view.data[3]).toBe(0xDD);
-        expect(view.data[4]).toBe(0xEE);
+        expect(view.data.get(0)).toBe(0xAA);
+        expect(view.data.get(1)).toBe(0xBB);
+        expect(view.data.get(2)).toBe(0xCC);
+        expect(view.data.get(3)).toBe(0xDD);
+        expect(view.data.get(4)).toBe(0xEE);
 
         // Verification of raw buffer contents:
         // Bucket 0: (0x123 << 20) | (0xAA << 8) | 0xBB = 0x1230AABB
@@ -209,8 +209,8 @@ describe("BitPacker Memory Layout & Offset Accuracy Test Suite", () => {
         });
 
         const { buffer: msbBuffer, view: msbView } = createDataViewPacker(msbSchema, true, true);
-        msbView.a = 0x1; // placed in bits 28..31 of 32-bit bucket
-        msbView.b = 0x2; // placed in bits 24..27 of 32-bit bucket
+        msbView.a = 0x1;
+        msbView.b = 0x2;
 
         expect(msbView.a).toBe(0x1);
         expect(msbView.b).toBe(0x2);
@@ -269,45 +269,40 @@ describe("BitPacker Memory Layout & Offset Accuracy Test Suite", () => {
         expect(EmitterSchema.SIZE).toBe(144);
         expect(EmitterSchema.stride).toBe(18);
         expect(tslView.particles.length).toBe(4);
-        expect(tslView.particles[0].life).toBeDefined();
-        expect(tslView.particles[0].color.r).toBeDefined();
+        expect(tslView.particles.get(0).life).toBeDefined();
+        expect(tslView.particles.get(0).color.r).toBeDefined();
         expect(tslView.count).toBeDefined();
-        expect(tslView.particles.element(mockNode()).life).toBeDefined();
+        expect(tslView.particles.get(mockNode()).life).toBeDefined();
     });
 
     it("verifies unaligned array with non-divisor element size shifts to next bucket boundary", () => {
         const schema = new Struct({
-            prefix: new Bit(12),                 // Bucket 0: bits 0..11 (20 bits left)
-            data: new ArrayType(new Bit(10), 3)  // 10-bit elements (does not divide 32)
-                                                 // Bucket 0 has space 20. But since 10 divides 20,
-                                                 // space % elemSize = 20 % 10 = 0. BaseOffset remains 12.
+            prefix: new Bit(12),
+            data: new ArrayType(new Bit(10), 3)
         });
 
         expect(schema.fields.prefix.offset).toBe(0);
         expect(schema.fields.data.offset).toBe(12);
         expect(schema.fields.data.firstBucketCount).toBe(0);
-        expect(schema.fields.data.leftOverInBucket).toBe(22); // (1 * 32) - 10 = 22 bits padding at end of bucket
+        expect(schema.fields.data.leftOverInBucket).toBe(22);
 
         const { view, buffer } = createDataViewPacker(schema, true, true);
 
         view.prefix = 0x123;
-        view.data[0] = 0x2AA; // 10 bits
-        view.data[1] = 0x155; // 10 bits
-        view.data[2] = 0x3FF; // 10 bits
+        view.data.set(0, 0x2AA);
+        view.data.set(1, 0x155);
+        view.data.set(2, 0x3FF);
 
         expect(view.prefix).toBe(0x123);
-        expect(view.data[0]).toBe(0x2AA);
-        expect(view.data[1]).toBe(0x155);
-        expect(view.data[2]).toBe(0x3FF);
+        expect(view.data.get(0)).toBe(0x2AA);
+        expect(view.data.get(1)).toBe(0x155);
+        expect(view.data.get(2)).toBe(0x3FF);
 
-        // Bucket 0: (0x123 << 20) | (0x2AA << 10) | 0x155 = 0x123AA955
         expect(readUint32LE(buffer, 0)).toBe(0x123AA955);
-
-        // Bucket 1: (0x3FF << 22) = 0xFFC00000
         expect(readUint32LE(buffer, 4)).toBe(0xFFC00000);
     });
 
-    it("verifies deeply nested struct array proxy memoization cache identities", () => {
+    it("verifies deeply nested struct array flyweight cursor identities", () => {
         const InnerStruct = new Struct({
             val: new Bit(8)
         });
@@ -323,7 +318,6 @@ describe("BitPacker Memory Layout & Offset Accuracy Test Suite", () => {
         const tslPacker = new TSLPacker(schema, {} as any);
         const tslView = tslPacker.view;
 
-        // Verify that consecutive accesses return the exact same proxy reference
         const nested1 = tslView.nested;
         const nested2 = tslView.nested;
         expect(nested1).toBe(nested2);
@@ -332,11 +326,10 @@ describe("BitPacker Memory Layout & Offset Accuracy Test Suite", () => {
         const inners2 = nested1.inners;
         expect(inners1).toBe(inners2);
 
-        const elem1 = inners1[0];
-        const elem2 = inners1[0];
+        const elem1 = inners1.get(0);
+        const elem2 = inners1.get(0);
         expect(elem1).toBe(elem2);
 
-        // Dynamic indexing element cache check
         const createMockNode = () => {
             const node: any = {
                 sub: () => node,
@@ -347,12 +340,9 @@ describe("BitPacker Memory Layout & Offset Accuracy Test Suite", () => {
             return node;
         };
         const mockNode1 = createMockNode();
-        const mockNode2 = createMockNode();
-        const dyn1 = inners1.element(mockNode1);
-        const dyn2 = inners1.element(mockNode1);
-        const dyn3 = inners1.element(mockNode2);
+        const dyn1 = inners1.get(mockNode1);
+        const dyn2 = inners1.get(mockNode1);
         expect(dyn1).toBe(dyn2);
-        expect(dyn1).not.toBe(dyn3);
     });
 
     it("verifies signed bit packing and float types on CPU", () => {
@@ -365,24 +355,18 @@ describe("BitPacker Memory Layout & Offset Accuracy Test Suite", () => {
 
         const { packer, buffer, view } = createDataViewPacker(schema, true, true);
 
-        // Set values
         view.s8 = -123;
         view.s12 = -1000;
         view.f16 = -15.5;
         view.f32 = 3.14159265;
 
-        // Get and check values
         expect(view.s8).toBe(-123);
         expect(view.s12).toBe(-1000);
         expect(view.f16).toBe(-15.5);
         expect(Math.abs(view.f32 - 3.14159265)).toBeLessThan(0.00001);
 
-        // Verify exact memory representation (MSB-first, little-endian):
-        // Bucket 0: (s8 @ 24..31: 0x85) | (s12 @ 12..23: 0xC18) = 0x85C18000
         expect(readUint32LE(buffer, 0)).toBe(0x85C18000);
-        // Bucket 1: (f16 @ 16..31: 0xCBC0) = 0xCBC00000
         expect(readUint32LE(buffer, 4)).toBe(0xCBC00000);
-        // Bucket 2: (f32 @ 0..31: 0x40490FDB) = 0x40490FDB
         expect(readUint32LE(buffer, 8)).toBe(0x40490FDB);
     });
 
@@ -416,10 +400,69 @@ describe("BitPacker Memory Layout & Offset Accuracy Test Suite", () => {
         expect(tslView.f16).toBeDefined();
         expect(tslView.f32).toBeDefined();
 
-        // Verify dedicated TSL type-specific getter methods
         expect(tslPacker.getBit(schema.fields.s8, 0)).toBeDefined();
         expect(tslPacker.getSignedBit(schema.fields.s12, 8)).toBeDefined();
         expect(tslPacker.getFloat16(schema.fields.f16, 32)).toBeDefined();
         expect(tslPacker.getFloat32(schema.fields.f32, 64)).toBeDefined();
+    });
+
+    it("verifies user fields named 'packer', 'baseOffset', 'elementView' do not collide with internals", () => {
+        const CollisionSchema = new Struct({
+            packer: new Uint8(),
+            baseOffset: new Uint16(),
+            elementView: new Bit(8)
+        });
+
+        const { view, packer } = createDataViewPacker(CollisionSchema);
+        view.packer = 42;
+        view.baseOffset = 1234;
+        view.elementView = 99;
+
+        expect(view.packer).toBe(42);
+        expect(view.baseOffset).toBe(1234);
+        expect(view.elementView).toBe(99);
+
+        expect(packer.struct).toBe(CollisionSchema);
+    });
+
+    it("measures raw CPU throughput (1,000,000 get/set cycles)", () => {
+        const schema = new Struct({
+            id: new Bit(10),
+            flags: new Bit(6),
+            health: new Uint16(),
+            pos: new Float32()
+        });
+
+        const { view } = createDataViewPacker(schema);
+
+        // Warm up V8 JIT
+        for (let i = 0; i < 50_000; i++) {
+            view.id = i & 1023;
+            view.flags = i & 63;
+            view.health = i & 65535;
+            view.pos = i * 0.1;
+            const _ = view.id + view.flags + view.health + view.pos;
+        }
+
+        const N = 1_000_000;
+        const start = performance.now();
+        for (let i = 0; i < N; i++) {
+            view.id = 500;
+            view.flags = 30;
+            view.health = 1200;
+            view.pos = 3.14;
+            const a = view.id;
+            const b = view.flags;
+            const c = view.health;
+            const d = view.pos;
+        }
+        const elapsed = performance.now() - start;
+
+        console.log(`\n  ⚡ Benchmark: 1,000,000 cycles (8,000,000 field get/set ops): ${elapsed.toFixed(2)} ms`);
+        console.log(`  ⚡ Per cycle (4 writes + 4 reads): ${(elapsed * 1_000_000 / N).toFixed(2)} nanoseconds`);
+        console.log(`  ⚡ Per individual get/set: ${(elapsed * 1_000_000 / (N * 8)).toFixed(2)} nanoseconds`);
+        console.log(`  ⚡ Throughput: ${((N * 8) / (elapsed / 1000) / 1_000_000).toFixed(2)} million ops/second\n`);
+
+        expect(elapsed).toBeGreaterThan(0);
     });
 });

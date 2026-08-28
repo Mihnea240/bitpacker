@@ -1,9 +1,8 @@
-import { DataType } from "./type.js";
+import { DataType, DataTypeKind } from "./type";
 
 export class Bit extends DataType {
-    static readonly kind: string = 'bit';
-    override getKind(): string {
-        return Bit.kind;
+    override getKind(): DataTypeKind {
+        return DataTypeKind.Bit;
     }
 
     readonly signed: boolean;
@@ -20,9 +19,8 @@ export class Bit extends DataType {
 }
 
 export class SignedBit extends Bit {
-    static readonly kind: string = 'signed-bit';
-    override getKind(): string {
-        return SignedBit.kind;
+    override getKind(): DataTypeKind {
+        return DataTypeKind.SignedBit;
     }
 
     constructor(length: number) {
@@ -67,9 +65,8 @@ export class Int32 extends SignedBit {
 }
 
 export class Float16 extends DataType {
-    static readonly kind: string = 'float16';
-    override getKind(): string {
-        return Float16.kind;
+    override getKind(): DataTypeKind {
+        return DataTypeKind.Float16;
     }
 
     constructor() {
@@ -79,9 +76,8 @@ export class Float16 extends DataType {
 }
 
 export class Float32 extends DataType {
-    static readonly kind: string = 'float32';
-    override getKind(): string {
-        return Float32.kind;
+    override getKind(): DataTypeKind {
+        return DataTypeKind.Float32;
     }
 
     constructor() {
