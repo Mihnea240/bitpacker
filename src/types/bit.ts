@@ -16,6 +16,10 @@ export class Bit extends DataType {
             throw new Error("Bit length must be between 1 and 32");
         }
     }
+
+    override toJSON(): string {
+        return this.signed ? `i${this.SIZE}` : `u${this.SIZE}`;
+    }
 }
 
 export class SignedBit extends Bit {
@@ -25,6 +29,10 @@ export class SignedBit extends Bit {
 
     constructor(length: number) {
         super(length, true);
+    }
+
+    override toJSON(): string {
+        return `i${this.SIZE}`;
     }
 }
 
@@ -73,6 +81,10 @@ export class Float16 extends DataType {
         super();
         this.SIZE = 16;
     }
+
+    override toJSON(): string {
+        return "f16";
+    }
 }
 
 export class Float32 extends DataType {
@@ -83,5 +95,9 @@ export class Float32 extends DataType {
     constructor() {
         super();
         this.SIZE = 32;
+    }
+
+    override toJSON(): string {
+        return "f32";
     }
 }

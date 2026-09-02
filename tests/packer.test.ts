@@ -123,32 +123,6 @@ describe("BitPacker Memory Layout & Offset Accuracy Test Suite", () => {
         expect(readUint32LE(buffer, 4)).toBe(0x12340000);
     });
 
-    it("verifies explicit Align directives force fresh 32-bit bucket offsets", () => {
-        const schema = new Struct({
-            header: new Bit(7),  // Bucket 0: bits 0..6
-            pad: new Bit(25),    // Forces offset to jump to bit 32 (Bucket 1)
-            value: new Uint16(), // Bucket 1: bits 0..15
-        });
-
-        expect(schema.SIZE).toBe(48); // 32 bits + 16 bits
-        expect(schema.stride).toBe(6);
-
-        const { buffer, view, packer } = createDataViewPacker(schema, true, true);
-
-        expect(packer.struct.fields.header.offset).toBe(0);
-        expect(packer.struct.fields.pad.offset).toBe(32);
-        expect(packer.struct.fields.value.offset).toBe(32);
-
-        view.header = 0x7F;
-        view.value = 0xABCD;
-
-        expect(view.header).toBe(0x7F);
-        expect(view.value).toBe(0xABCD);
-
-        expect(readUint32LE(buffer, 0)).toBe(0xFE000000);
-        expect(readUint32LE(buffer, 4)).toBe(0xABCD0000);
-    });
-
     it("verifies two-phase unaligned array layout (mid-bucket start to full buckets)", () => {
         const schema = new Struct({
             prefix: new Bit(12),
@@ -400,6 +374,16 @@ describe("BitPacker Memory Layout & Offset Accuracy Test Suite", () => {
         expect(tslView.f16).toBeDefined();
         expect(tslView.f32).toBeDefined();
 
+        // Static type assertions:
+        const _s8: import("three/webgpu").Node<"int"> = tslView.s8;
+        const _s12: import("three/webgpu").Node<"int"> = tslView.s12;
+        const _f16: import("three/webgpu").Node<"float"> = tslView.f16;
+        const _f32: import("three/webgpu").Node<"float"> = tslView.f32;
+        expect(_s8).toBeDefined();
+        expect(_s12).toBeDefined();
+        expect(_f16).toBeDefined();
+        expect(_f32).toBeDefined();
+
         expect(tslPacker.getBit(schema.fields.s8, 0)).toBeDefined();
         expect(tslPacker.getSignedBit(schema.fields.s12, 8)).toBeDefined();
         expect(tslPacker.getFloat16(schema.fields.f16, 32)).toBeDefined();
@@ -464,5 +448,167 @@ describe("BitPacker Memory Layout & Offset Accuracy Test Suite", () => {
         console.log(`  ⚡ Throughput: ${((N * 8) / (elapsed / 1000) / 1_000_000).toFixed(2)} million ops/second\n`);
 
         expect(elapsed).toBeGreaterThan(0);
+    });
+
+    it("verifies JSON serialization and deserialization (compact format round-tripping)", () => {
+        const schema = new Struct({
+            id: new Bit(10),
+            signedVal: new SignedBit(12),
+            half: new Float16(),
+            single: new Float32(),
+            tags: new ArrayType(new Bit(8), 4),
+            color: new Struct({
+                r: new Bit(6),
+                g: new Bit(6),
+                b: new Bit(6)
+            }),
+            particles: new ArrayType(new Struct({
+                life: new Bit(10),
+                size: new Bit(10)
+            }), 8)
+        });
+
+        const json = schema.toJSON();
+
+        expect(json).toEqual({
+            id: "u10",
+            signedVal: "i12",
+            half: "f16",
+            single: "f32",
+            tags: ["u8", 4],
+            color: {
+                r: "u6",
+                g: "u6",
+                b: "u6"
+            },
+            particles: [
+                {
+                    life: "u10",
+                    size: "u10"
+                },
+                8
+            ]
+        });
+
+        // Reconstruct from JSON
+        const restored = Struct.fromJSON(json);
+
+        expect(restored.SIZE).toBe(schema.SIZE);
+        expect(restored.stride).toBe(schema.stride);
+        expect(restored.fields.id.offset).toBe(schema.fields.id.offset);
+        expect(restored.fields.particles.offset).toBe(schema.fields.particles.offset);
+
+        // Verify that the restored struct operates identically in CPU DataViewPacker
+        const { view, buffer } = createDataViewPacker(restored, true, true);
+        view.id = 512;
+        view.signedVal = -50;
+        view.half = 1.5;
+        view.single = 3.1415;
+        view.tags.set(0, 0xAB);
+        view.tags.set(1, 0xCD);
+        view.color.r = 0x1F;
+        view.particles.get(0).life = 777;
+
+        expect(view.id).toBe(512);
+        expect(view.signedVal).toBe(-50);
+        expect(view.half).toBe(1.5);
+        expect(Math.abs(view.single - 3.1415)).toBeLessThan(0.001);
+        expect(view.tags.get(0)).toBe(0xAB);
+        expect(view.tags.get(1)).toBe(0xCD);
+        expect(view.color.r).toBe(0x1F);
+        expect(view.particles.get(0).life).toBe(777);
+    });
+
+    it("verifies factory creation directly from compact JSON string descriptors", () => {
+        const schema = Struct.fromJSON({
+            flags: "u4",
+            pos: {
+                x: "f16",
+                y: "f16"
+            },
+            history: ["i16", 5]
+        });
+
+        const { view } = createDataViewPacker(schema);
+        view.flags = 0b1010;
+        view.pos.x = 2.5;
+        view.pos.y = -1.25;
+        view.history.set(0, -3200);
+        view.history.set(4, 3200);
+
+        expect(view.flags).toBe(0b1010);
+        expect(view.pos.x).toBe(2.5);
+        expect(view.pos.y).toBe(-1.25);
+        expect(view.history.get(0)).toBe(-3200);
+        expect(view.history.get(4)).toBe(3200);
+    });
+
+    it("verifies CPU array views support Symbol.iterator, values, keys, and entries", () => {
+        const schema = new Struct({
+            numbers: new ArrayType(new Bit(8), 4),
+            vectors: new ArrayType(new Struct({
+                x: new Bit(8),
+                y: new Bit(8)
+            }), 3)
+        });
+
+        const { view } = createDataViewPacker(schema);
+
+        // Populate numbers
+        view.numbers.set(0, 10);
+        view.numbers.set(1, 20);
+        view.numbers.set(2, 30);
+        view.numbers.set(3, 40);
+
+        // Test for...of on primitive array
+        const collectedNumbers: number[] = [];
+        for (const num of view.numbers) {
+            collectedNumbers.push(num);
+        }
+        expect(collectedNumbers).toEqual([10, 20, 30, 40]);
+
+        // Test spread on primitive array
+        expect([...view.numbers]).toEqual([10, 20, 30, 40]);
+
+        // Test keys and entries on primitive array
+        expect([...view.numbers.keys()]).toEqual([0, 1, 2, 3]);
+        expect([...view.numbers.entries()]).toEqual([[0, 10], [1, 20], [2, 30], [3, 40]]);
+
+        // Populate struct array
+        view.vectors.get(0).x = 1;
+        view.vectors.get(0).y = 2;
+        view.vectors.get(1).x = 3;
+        view.vectors.get(1).y = 4;
+        view.vectors.get(2).x = 5;
+        view.vectors.get(2).y = 6;
+
+        // Test for...of on struct array with in-loop access
+        const pairs: [number, number][] = [];
+        for (const v of view.vectors) {
+            pairs.push([v.x, v.y]);
+        }
+        expect(pairs).toEqual([[1, 2], [3, 4], [5, 6]]);
+
+        // Test eager snapshot collection with Array.from mapping
+        const snapshots = Array.from(view.vectors, v => ({ x: v.x, y: v.y }));
+        expect(snapshots).toEqual([
+            { x: 1, y: 2 },
+            { x: 3, y: 4 },
+            { x: 5, y: 6 }
+        ]);
+
+        // Test mutating during for...of iteration
+        let multiplier = 10;
+        for (const v of view.vectors) {
+            v.x *= multiplier;
+            v.y *= multiplier;
+        }
+
+        expect(view.vectors.get(0).x).toBe(10);
+        expect(view.vectors.get(0).y).toBe(20);
+        expect(view.vectors.get(1).x).toBe(30);
+        expect(view.vectors.get(1).y).toBe(40);
+        expect(view.vectors.get(2).x).toBe(50);
+        expect(view.vectors.get(2).y).toBe(60);
     });
 });

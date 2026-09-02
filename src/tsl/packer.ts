@@ -12,14 +12,14 @@ export class TSLPacker<T extends Struct<any> = Struct<any>> {
 
     constructor(
         public struct: T,
-        public node: ArrayNode<"uint">,
+        public node: ArrayNode<any> | Node<any> | any,
         public packMsbFirst = true
     ) {
         const ViewClass = createTSLStructView(this.struct);
         this.view = new ViewClass(this, 0) as any;
     }
 
-    setNode(node: ArrayNode<"uint">): this {
+    setNode(node: ArrayNode<any> | Node<any> | any): this {
         this.node = node;
         return this;
     }
@@ -84,25 +84,25 @@ export class TSLPacker<T extends Struct<any> = Struct<any>> {
         return { data, shift };
     }
 
-    getBit(ui: Bit, offset: NumberNode): Node<any> {
+    getBit(ui: Bit, offset: NumberNode): Node<"uint"> {
         const { data, shift } = this.getBucketAndShift(ui, offset);
-        return extractBits(data, shift, ui.SIZE, false);
+        return extractBits(data, shift, ui.SIZE, false) as any;
     }
 
-    getSignedBit(ui: SignedBit, offset: NumberNode): Node<any> {
+    getSignedBit(ui: SignedBit, offset: NumberNode): Node<"int"> {
         const { data, shift } = this.getBucketAndShift(ui, offset);
-        return extractBits(data, shift, ui.SIZE, true);
+        return extractBits(data, shift, ui.SIZE, true) as any;
     }
 
-    getFloat16(ui: Float16, offset: NumberNode): Node<any> {
+    getFloat16(ui: Float16, offset: NumberNode): Node<"float"> {
         const { data, shift } = this.getBucketAndShift(ui, offset);
         const bits = extractBits(data, shift, ui.SIZE, false);
         return (unpackHalf2x16(bits) as any).x;
     }
 
-    getFloat32(ui: Float32, offset: NumberNode): Node<any> {
+    getFloat32(ui: Float32, offset: NumberNode): Node<"float"> {
         const { data, shift } = this.getBucketAndShift(ui, offset);
         const bits = extractBits(data, shift, ui.SIZE, false);
-        return uintBitsToFloat(bits);
+        return uintBitsToFloat(bits) as any;
     }
 }

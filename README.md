@@ -1,6 +1,6 @@
 # bitpacker
 
-A composable, zero-allocation bit-packing engine for **CPU DataViews** and **GPU WebGPU / Three Shading Language (TSL)** nodes with full TypeScript type inference. It allows you to pack nested structures and custom bitfields tightly into contiguous buffers, with full type safety and zero overhead.
+A composable, zero-allocation bit-packing engine for **CPU DataViews** and **GPU WebGPU / Three Shading Language (TSL)** nodes with full TypeScript type inference. It allows you to pack nested structures and custom bitfields tightly into contiguous buffers with full type safety and maximum runtime throughput.
 
 ---
 
@@ -8,7 +8,7 @@ A composable, zero-allocation bit-packing engine for **CPU DataViews** and **GPU
 
 ### 1. Define the Schema
 ```ts
-import { Struct, ArrayType, Bit, Uint8, Uint16, Uint32, Align } from "typed-bitpacker";
+import { Struct, ArrayType, Bit, Uint16, Uint32, Float16 } from "bitpacker";
 
 // Sub-struct
 const Vector3D = new Struct({
@@ -21,60 +21,117 @@ const Vector3D = new Struct({
 const ParticleSchema = new Struct({
     id: new Uint16(),
     velocity: Vector3D,
-    colors: new ArrayType(new Uint8(), 3), // Array of 3 elements of 8 bits each
+    colors: new ArrayType(new Bit(8), 3), // Array of 3 elements of 8 bits each
     flags: new Bit(4),
-    _: new Align(),                    // Align to next 32-bit boundary
     energy: new Uint32()
 });
 ```
 
-### 2. Read & Write on the CPU (`DataViewPacker`)
+Or construct directly from a compact JSON descriptor:
 ```ts
-import { DataViewPacker } from "bitpacker";
-
-const buffer = new ArrayBuffer(ParticleSchema.stride); // Stride calculated in bytes
-const packer = new DataViewPacker(ParticleSchema, buffer, 0, true); // littleEndian = true
-const view = packer.view; // Fully typed view (zero allocations on re-bind)
-
-// Write
-view.id = 42;
-view.velocity.x = 512;
-view.colors[0] = 255;
-view.flags = 0xF;
-
-// Read
-console.log(view.velocity.x); // 512
-console.log(view.colors[0]);  // 255
-```
-
-### 3. Build Shader Logic on the GPU (`TSLPacker`)
-```ts
-import { storage } from "three/tsl";
-import { TSLPacker } from "typed-bitpacker";
-
-// Wrap a storage buffer uint array node (e.g. StorageBufferNode<"uint">)
-const storageNode = storage(bufferAttribute, "uint", count);
-const tslPacker = new TSLPacker(ParticleSchema, storageNode);
-const tslView = tslPacker.view;
-
-// Access returns a Three.js Node representing the GPU bit-extraction logic
-const velocityXNode = tslView.velocity.x; 
-
-// Dynamic array indexing in GPU loops via .element()
-Loop((i) => {
-    const colorNode = tslView.colors.element(i);
+const schema = Struct.fromJSON({
+    id: "u16",
+    velocity: {
+        x: "u10",
+        y: "u10",
+        z: "u12"
+    },
+    colors: ["u8", 3],
+    flags: "u4",
+    energy: "u32"
 });
 ```
 
 ---
 
-## Alignment Rules
+### 2. Read & Write on the CPU (`DataViewPacker`)
+```ts
+import { DataViewPacker } from "bitpacker";
 
-To guarantee that read/write operations map to simple, uniform CPU & GPU arithmetic (avoiding slow, boundary-crossing loads), the layout engine enforces the following alignment rules during offset calculation:
+const packer = new DataViewPacker(ParticleSchema);
+const buffer = packer.setBuffer(); // Allocates matching ArrayBuffer (or pass existing)
+const view = packer.view;          // Fully typed view (zero allocation on re-bind)
 
-### 1. No-Spill Rule
-* No field may cross a bucket boundary. A bucket is a 32 bit alligned region of the data buffer. If a field would cross a bucket boundary, it is instead placed at the start of the next bucket.
+// Write properties
+view.id = 42;
+view.velocity.x = 512;
+view.colors.set(0, 255);
+view.flags = 0xF;
 
-### 2. Array packing
-* In a bucket there are placed as many elements as possible whithout violating the no-spill rule the remaining space is considered padding and is not used for any other field. The size of the array is calculated with this padding in mind and it is assumed the array starts at a bucket boundary.   
-If an array is placed at a non-bucket boundary, the array offset will be shifted so there is no padding requiered in the first bucket and the array will be packed as above for the rest of the buckets the array might span. As so, the offset to reach an element is aditive and independant of the array offset.
+// Read properties
+console.log(view.velocity.x); // 512
+console.log(view.colors.get(0));  // 255
+```
+
+---
+
+### 3. Iterating Array Views (CPU)
+
+All CPU array views implement standard JavaScript iterables (`Iterable<T>`):
+
+```ts
+// Primitive arrays:
+for (const color of view.colors) {
+    console.log(color);
+}
+const allColors = [...view.colors]; // [255, 0, 0]
+
+// Struct arrays:
+for (const [index, particle] of view.particles.entries()) {
+    particle.life += 1;
+    particle.size = 10;
+}
+```
+
+> [!NOTE]
+> **Flyweight Cursor Behavior for Struct Arrays**:
+> For complex struct arrays, iteration yields a shared flyweight cursor whose internal bit offset updates on each step. Read or mutate fields *during* each loop iteration.
+>
+> If you need to eagerly collect snapshots of all elements into a JavaScript array, map out the fields:
+> ```ts
+> const snapshots = Array.from(view.particles, p => ({
+>     life: p.life,
+>     size: p.size
+> }));
+> ```
+
+---
+
+### 4. Build Shader Logic on the GPU (`TSLPacker`)
+```ts
+import { storage } from "three/tsl";
+import { TSLPacker } from "bitpacker";
+
+// Wrap a storage buffer uint array node
+const storageNode = storage(bufferAttribute, "uint", count);
+const tslPacker = new TSLPacker(ParticleSchema, storageNode);
+const tslView = tslPacker.view;
+
+// Access returns a Three.js Node representing GPU bit-extraction AST
+const velocityXNode = tslView.velocity.x; 
+
+// Dynamic array indexing in GPU loops
+Loop((i) => {
+    const colorNode = tslView.colors.get(i);
+});
+```
+
+---
+
+## JSON Serialization
+
+Schemas can be serialized and deserialized with zero data loss:
+
+```ts
+const json = ParticleSchema.toJSON();
+const restored = Struct.fromJSON(json);
+```
+
+| Type | Descriptor | Example |
+| :--- | :--- | :--- |
+| Unsigned Bit | `"u<N>"` | `"u10"`, `"u32"` |
+| Signed Bit | `"i<N>"` | `"i8"`, `"i16"` |
+| Half Float | `"f16"` | `"f16"` |
+| Single Float | `"f32"` | `"f32"` |
+| Array | `[type, length]` | `["u8", 4]`, `[Particle, 16]` |
+| Struct | `{ field: type, ... }` | `{ x: "f16", y: "f16" }` |

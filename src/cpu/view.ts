@@ -128,6 +128,36 @@ export function createCPUArrayView(arrayType: ArrayType) {
                 this.#baseOffset = newOffset;
                 this.#elementView.updateBaseOffset(newOffset);
             }
+
+            /**
+             * Iterates through struct elements.
+             * 
+             * @note Uses a reusable flyweight cursor whose offset is updated on each iteration.
+             * Read or write element properties during that iteration loop. Eager collection
+             * (e.g. `[...view]`) will yield an array of identical cursor references pointing
+             * to the last element.
+             */
+            *[Symbol.iterator](): IterableIterator<any> {
+                for (let i = 0; i < arrayType.length; i++) {
+                    yield this.get(i);
+                }
+            }
+
+            values(): IterableIterator<any> {
+                return this[Symbol.iterator]();
+            }
+
+            *keys(): IterableIterator<number> {
+                for (let i = 0; i < arrayType.length; i++) {
+                    yield i;
+                }
+            }
+
+            *entries(): IterableIterator<[number, any]> {
+                for (let i = 0; i < arrayType.length; i++) {
+                    yield [i, this.get(i)];
+                }
+            }
         };
 
         cpuArrayViewCache.set(arrayType, ComplexClass);
@@ -159,6 +189,28 @@ export function createCPUArrayView(arrayType: ArrayType) {
 
         updateBaseOffset(newOffset: number) {
             this.#baseOffset = newOffset;
+        }
+
+        *[Symbol.iterator](): IterableIterator<number> {
+            for (let i = 0; i < arrayType.length; i++) {
+                yield this.get(i);
+            }
+        }
+
+        values(): IterableIterator<number> {
+            return this[Symbol.iterator]();
+        }
+
+        *keys(): IterableIterator<number> {
+            for (let i = 0; i < arrayType.length; i++) {
+                yield i;
+            }
+        }
+
+        *entries(): IterableIterator<[number, number]> {
+            for (let i = 0; i < arrayType.length; i++) {
+                yield [i, this.get(i)];
+            }
         }
     };
 
