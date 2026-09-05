@@ -61,3 +61,33 @@ export function parseStruct(input: Record<string, any>): Struct {
     }
     return new Struct(fields);
 }
+
+export type ToJSONType<T> =
+    T extends SignedBit ? `i${number}` :
+    T extends Bit ? `u${number}` :
+    T extends Float16 ? "f16" :
+    T extends Float32 ? "f32" :
+    T extends ArrayType<infer TElem> ? [ToJSONType<TElem>, number] :
+    T extends Struct<infer TFields> ? { -readonly [K in keyof TFields]: ToJSONType<TFields[K]> } :
+    any;
+
+export type ToJSONStruct<TFields extends Record<string, DataType>> = {
+    -readonly [K in keyof TFields]: ToJSONType<TFields[K]>;
+};
+
+export type ParseJSONType<T> =
+    0 extends (1 & T) ? any :
+    T extends `u${number}` ? Bit :
+    T extends `i${number}` ? SignedBit :
+    T extends "f16" ? Float16 :
+    T extends "f32" ? Float32 :
+    T extends readonly [infer TElem, any] ? ArrayType<ParseJSONType<TElem>> :
+    T extends [infer TElem, any] ? ArrayType<ParseJSONType<TElem>> :
+    T extends readonly (infer U)[] ? ArrayType<ParseJSONType<U>> :
+    T extends (infer U)[] ? ArrayType<ParseJSONType<U>> :
+    T extends Record<string, any> ? Struct<{ -readonly [K in keyof T]: ParseJSONType<T[K]> }> :
+    DataType;
+
+export type ParseJSONStruct<T extends Record<string, any>> = {
+    -readonly [K in keyof T]: ParseJSONType<T[K]>;
+};

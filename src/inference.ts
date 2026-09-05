@@ -26,18 +26,20 @@ export interface TSLArrayView<T> {
 
 export type InferCPUType<T> = 
     T extends { fields: infer TFields }
-        ? (TFields extends Record<string, DataType> ? { [K in keyof TFields]: InferCPUType<TFields[K]> } : never)
+        ? { -readonly [K in keyof TFields]: InferCPUType<TFields[K]> }
         : T extends { elementType: infer TElem }
             ? CPUArrayView<InferCPUType<TElem>>
-            : number;
+            : T extends Bit | Float16 | Float32
+                ? number
+                : any;
 
 export type InferCPUStruct<TFields extends Record<string, DataType>> = {
-    [K in keyof TFields]: InferCPUType<TFields[K]>;
+    -readonly [K in keyof TFields]: InferCPUType<TFields[K]>;
 };
 
 export type InferTSLType<T> = 
     T extends { fields: infer TFields }
-        ? (TFields extends Record<string, DataType> ? { [K in keyof TFields]: InferTSLType<TFields[K]> } : never)
+        ? { -readonly [K in keyof TFields]: InferTSLType<TFields[K]> }
         : T extends { elementType: infer TElem }
             ? TSLArrayView<InferTSLType<TElem>>
             : T extends SignedBit
@@ -49,5 +51,5 @@ export type InferTSLType<T> =
                         : Node<"uint">;
 
 export type InferTSLStruct<TFields extends Record<string, DataType>> = {
-    [K in keyof TFields]: InferTSLType<TFields[K]>;
+    -readonly [K in keyof TFields]: InferTSLType<TFields[K]>;
 };

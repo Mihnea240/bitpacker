@@ -504,6 +504,14 @@ describe("BitPacker Memory Layout & Offset Accuracy Test Suite", () => {
         view.signedVal = -50;
         view.half = 1.5;
         view.single = 3.1415;
+        // Static type verification that array and struct interfaces are recognized:
+        const _tags: import("../src").CPUArrayView<number> = view.tags;
+        const _color: { r: number; g: number; b: number } = view.color;
+        const _particles: import("../src").CPUArrayView<{ life: number; size: number }> = view.particles;
+        expect(_tags).toBeDefined();
+        expect(_color).toBeDefined();
+        expect(_particles).toBeDefined();
+
         view.tags.set(0, 0xAB);
         view.tags.set(1, 0xCD);
         view.color.r = 0x1F;
@@ -530,6 +538,13 @@ describe("BitPacker Memory Layout & Offset Accuracy Test Suite", () => {
         });
 
         const { view } = createDataViewPacker(schema);
+        const _flags: number = view.flags;
+        const _pos: { x: number; y: number } = view.pos;
+        const _history: import("../src").CPUArrayView<number> = view.history;
+        expect(_flags).toBeDefined();
+        expect(_pos).toBeDefined();
+        expect(_history).toBeDefined();
+
         view.flags = 0b1010;
         view.pos.x = 2.5;
         view.pos.y = -1.25;

@@ -1,4 +1,4 @@
-import { parseStruct } from "./parser";
+import { parseStruct, type ParseJSONStruct, type ToJSONStruct } from "./parser";
 import { DataType, DataTypeKind } from "./type";
 
 export class Struct<TFields extends Record<string, DataType> = Record<string, DataType>> extends DataType {
@@ -42,15 +42,15 @@ export class Struct<TFields extends Record<string, DataType> = Record<string, Da
         return copy;
     }
 
-    override toJSON(): Record<string, any> {
-        const result: Record<string, any> = {};
+    override toJSON(): ToJSONStruct<TFields> {
+        const result: any = {};
         for (const key in this.fields) {
             result[key] = this.fields[key].toJSON();
         }
         return result;
     }
 
-    static fromJSON(json: Record<string, any>): Struct {
-        return parseStruct(json);
+    static fromJSON<const T extends Record<string, any>>(json: T): Struct<ParseJSONStruct<T>> {
+        return parseStruct(json) as any;
     }
 }

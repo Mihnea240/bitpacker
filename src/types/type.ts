@@ -30,6 +30,10 @@ export class DataType {
         return Math.ceil(this.SIZE / 8);
     }
 
+    get bucketStride(): number {
+        return Math.ceil(this.SIZE / 32);
+    }
+
     /** Returns true if this field starts on a new bucket */
     get isAligned(): boolean {
         return (this.offset & 31) === 0;
