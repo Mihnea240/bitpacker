@@ -1,27 +1,41 @@
-import { uintBitsToFloat, unpackHalf2x16 } from "three/tsl";
-import type { ArrayNode, Node } from "three/webgpu";
+import { add, uint, uintBitsToFloat, unpackHalf2x16 } from "three/tsl";
+import type { Node } from "three/webgpu";
 import { InferTSLType } from "../inference";
-import { extractBits } from "../nodes/ExtractBitsNode";
 import { Bit, Float16, Float32, SignedBit } from "../types/bit";
 import { Struct } from "../types/struct";
 import { ArrayType, DataType, DataTypeKind } from "../types/type";
+import { extractBits } from "./extract-bits";
+import { TSLStorageAccessor } from "./storage";
 import { createTSLStructView, NumberNode } from "./view";
 
-export class TSLPacker<T extends Struct<any> = Struct<any>> {
+export class TSLPacker<T extends Struct<Record<string, DataType>> = Struct<Record<string, DataType>>> {
     public view: InferTSLType<T>;
+    public accessor: TSLStorageAccessor;
+    public packMsbFirst: boolean;
 
     constructor(
         public struct: T,
-        public node: ArrayNode<any> | Node<any> | any,
-        public packMsbFirst = true
+        accessor?: TSLStorageAccessor,
+        packMsbFirst = false,
     ) {
+        this.packMsbFirst = packMsbFirst;
+        this.accessor = accessor ?? TSLStorageAccessor.fromStruct(struct);
+
         const ViewClass = createTSLStructView(this.struct);
-        this.view = new ViewClass(this, 0) as any;
+        this.view = new ViewClass(this, 0);
     }
 
-    setNode(node: ArrayNode<any> | Node<any> | any): this {
-        this.node = node;
+    setNode(node: Node): this {
+        this.accessor.setNode(node);
         return this;
+    }
+
+    getBucket(bucketIndex: NumberNode): Node {
+        return this.accessor.getBucket(bucketIndex);
+    }
+
+    toTSLStruct(name: string) {
+        return this.accessor.toTSLStruct(name);
     }
 
     getArrayElementOffset(array: ArrayType, index: NumberNode): NumberNode {
@@ -30,16 +44,33 @@ export class TSLPacker<T extends Struct<any> = Struct<any>> {
 
         if (typeof index === "number") {
             const alignedIndex = index - firstBucketCount;
-            return (alignedIndex * elemSize) + Math.floor(alignedIndex / elementsPerBucket) * leftOverInBucket;
+            return alignedIndex * elemSize + Math.floor(alignedIndex / elementsPerBucket) * leftOverInBucket;
         }
 
-        const alignedIndex = firstBucketCount > 0 ? index.sub(firstBucketCount) : index;
-        const offsetInElements = elemSize === 1 ? alignedIndex : (alignedIndex as any).mul(elemSize);
-        const bucketPadding = leftOverInBucket > 0 ? (alignedIndex as any).div(elementsPerBucket).mul(leftOverInBucket) : 0;
-        return bucketPadding !== 0 ? (offsetInElements as any).add(bucketPadding) : offsetInElements;
+        const numIndex = index;
+        const alignedIndex = firstBucketCount > 0 ? numIndex.sub(firstBucketCount) : index;
+        const isPowerOfTwo = (elemSize & (elemSize - 1)) === 0 && elemSize > 0;
+
+        let offsetInElements: NumberNode;
+        if (elemSize === 1) {
+            offsetInElements = alignedIndex;
+        } else if (isPowerOfTwo) {
+            offsetInElements = alignedIndex.shiftLeft(Math.log2(elemSize));
+        } else {
+            offsetInElements = alignedIndex.mul(elemSize);
+        }
+
+        const bucketPadding: NumberNode =
+            leftOverInBucket > 0
+                ? alignedIndex.div(elementsPerBucket).mul(leftOverInBucket)
+                : 0;
+
+        return bucketPadding !== 0
+            ? add(offsetInElements, bucketPadding)
+            : offsetInElements;
     }
 
-    get(type: DataType, offset: NumberNode): Node<any> {
+    get(type: DataType, offset: NumberNode): Node {
         const kind = type.getKind();
         switch (kind) {
             case DataTypeKind.Bit:
@@ -57,25 +88,25 @@ export class TSLPacker<T extends Struct<any> = Struct<any>> {
 
     private getBucketAndShift(ui: DataType, offset: NumberNode) {
         const SIZE = ui.SIZE;
-        let bucketIndex: any;
-        let offsetInBucket: any;
+        let bucketIndex: NumberNode;
+        let offsetInBucket: NumberNode;
 
         if (typeof offset === "number") {
             bucketIndex = offset >> 5;
             offsetInBucket = offset & 31;
         } else {
-            bucketIndex = offset.div(32);
+            bucketIndex = offset.shiftRight(5);
             offsetInBucket = offset.bitAnd(31);
         }
 
-        const data = this.node.element(bucketIndex);
+        const data = this.accessor.getBucket(bucketIndex);
 
-        let shift: any;
+        let shift: NumberNode;
         if (this.packMsbFirst) {
             if (typeof offsetInBucket === "number") {
                 shift = 32 - offsetInBucket - SIZE;
             } else {
-                shift = (offsetInBucket as any).sub(32 - SIZE).mul(-1);
+                shift = uint(32 - SIZE).sub(offsetInBucket);
             }
         } else {
             shift = offsetInBucket;
@@ -86,23 +117,23 @@ export class TSLPacker<T extends Struct<any> = Struct<any>> {
 
     getBit(ui: Bit, offset: NumberNode): Node<"uint"> {
         const { data, shift } = this.getBucketAndShift(ui, offset);
-        return extractBits(data, shift, ui.SIZE, false) as any;
+        return extractBits(data, shift, ui.SIZE, false) as unknown as Node<"uint">;
     }
 
     getSignedBit(ui: SignedBit, offset: NumberNode): Node<"int"> {
         const { data, shift } = this.getBucketAndShift(ui, offset);
-        return extractBits(data, shift, ui.SIZE, true) as any;
+        return extractBits(data, shift, ui.SIZE, true) as unknown as Node<"int">;
     }
 
     getFloat16(ui: Float16, offset: NumberNode): Node<"float"> {
         const { data, shift } = this.getBucketAndShift(ui, offset);
         const bits = extractBits(data, shift, ui.SIZE, false);
-        return (unpackHalf2x16(bits) as any).x;
+        return (unpackHalf2x16(bits) as unknown as Node<"vec2">).x;
     }
 
     getFloat32(ui: Float32, offset: NumberNode): Node<"float"> {
         const { data, shift } = this.getBucketAndShift(ui, offset);
         const bits = extractBits(data, shift, ui.SIZE, false);
-        return uintBitsToFloat(bits) as any;
+        return uintBitsToFloat(bits) as unknown as Node<"float">;
     }
 }

@@ -59,3 +59,4 @@ export const extractBits = (
     const count = typeof countNode === 'number' ? uint(countNode) : countNode;
     return new ExtractBitsNode(valNode, offset, count, isSigned);
 };
+export * from "../tsl/extract-bits";

@@ -9,62 +9,13 @@ const tempBuffer = new ArrayBuffer(8);
 const tempView = new DataView(tempBuffer);
 
 function float32ToFloat16(val: number): number {
-    if (typeof (DataView.prototype as any).setFloat16 === "function") {
-        (tempView as any).setFloat16(0, val, true);
-        return tempView.getUint16(0, true);
-    }
-    tempView.setFloat32(0, val, true);
-    const f32 = tempView.getUint32(0, true);
-    const sign = (f32 >>> 16) & 0x8000;
-    let exp = ((f32 >>> 23) & 0xff) - 127 + 15;
-    let frac = f32 & 0x7fffff;
-
-    if (exp <= 0) {
-        if (exp < -10) return sign;
-        frac = (frac | 0x800000) >> (1 - exp);
-        return sign | (frac >> 13);
-    } else if (exp >= 0x1f) {
-        return sign | 0x7c00 | (frac ? 1 : 0);
-    }
-    return sign | (exp << 10) | (frac >> 13);
+    tempView.setFloat16(0, val, true);
+    return tempView.getUint16(0, true);
 }
 
 function float16ToFloat32(bits: number): number {
-    if (typeof (DataView.prototype as any).getFloat16 === "function") {
-        tempView.setUint16(0, bits, true);
-        return (tempView as any).getFloat16(0, true);
-    }
-    const sign = (bits & 0x8000) << 16;
-    const exp = (bits >>> 10) & 0x1f;
-    const frac = bits & 0x3ff;
-
-    if (exp === 0) {
-        if (frac === 0) {
-            tempView.setUint32(0, sign, true);
-            return tempView.getFloat32(0, true);
-        }
-        let e = 1;
-        let f = frac;
-        while ((f & 0x400) === 0) {
-            f <<= 1;
-            e++;
-        }
-        f &= 0x3ff;
-        const outExp = (127 - 15 - e + 1) << 23;
-        const outFrac = f << 13;
-        tempView.setUint32(0, sign | outExp | outFrac, true);
-        return tempView.getFloat32(0, true);
-    } else if (exp === 0x1f) {
-        const outExp = 0xff << 23;
-        const outFrac = frac ? 0x200000 : 0;
-        tempView.setUint32(0, sign | outExp | outFrac, true);
-        return tempView.getFloat32(0, true);
-    }
-
-    const outExp = (exp - 15 + 127) << 23;
-    const outFrac = frac << 13;
-    tempView.setUint32(0, sign | outExp | outFrac, true);
-    return tempView.getFloat32(0, true);
+    tempView.setUint16(0, bits, true);
+    return tempView.getFloat16(0, true);
 }
 
 export class DataViewPacker<T extends Struct<any> = Struct<any>> {
@@ -75,10 +26,10 @@ export class DataViewPacker<T extends Struct<any> = Struct<any>> {
     constructor(
         public struct: T,
         public packMsbFirst = true,
-        public littleEndian = false
+        public littleEndian = true
     ) {
         const ViewClass = createCPUStructView(this.struct);
-        this.view = new ViewClass(this, 0) as any;
+        this.view = new ViewClass(this, 0);
     }
 
     setBuffer(buffer?: ArrayBuffer, byteOffset = 0): ArrayBuffer {

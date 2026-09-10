@@ -1,7 +1,7 @@
 import type { Node } from "three/webgpu";
-import type { TSLPacker } from "./packer";
 import type { Struct } from "../types/struct";
 import { ArrayType, DataType, DataTypeKind } from "../types/type";
+import type { TSLPacker } from "./packer";
 
 const tslStructViewCache = new WeakMap<Struct, any>();
 const tslArrayViewCache = new WeakMap<ArrayType, any>();
@@ -13,9 +13,11 @@ export function add(a: NumberNode, b: NumberNode): NumberNode {
         return a + b;
     }
     if (typeof a === "number") {
+        if (a === 0) return b;
         return (b as Node<"uint">).add(a);
     }
     if (typeof b === "number") {
+        if (b === 0) return a;
         return (a as Node<"uint">).add(b);
     }
     return a.add(b);

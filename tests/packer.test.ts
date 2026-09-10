@@ -234,10 +234,14 @@ describe("BitPacker Memory Layout & Offset Accuracy Test Suite", () => {
             shiftRight: () => mockNode(),
             bitAnd: () => mockNode(),
             mul: () => mockNode(),
-            add: () => mockNode()
+            add: () => mockNode(),
+            shiftLeft: () => mockNode(),
+            toConst: () => mockNode(),
+            get: () => mockNode(),
         });
 
-        const tslPacker = new TSLPacker(EmitterSchema, mockNode());
+        const tslPacker = new TSLPacker(EmitterSchema);
+        tslPacker.setNode(mockNode());
         const tslView = tslPacker.view;
 
         expect(EmitterSchema.SIZE).toBe(144);
@@ -289,7 +293,7 @@ describe("BitPacker Memory Layout & Offset Accuracy Test Suite", () => {
             nested: ContainerStruct
         });
 
-        const tslPacker = new TSLPacker(schema, {} as any);
+        const tslPacker = new TSLPacker(schema);
         const tslView = tslPacker.view;
 
         const nested1 = tslView.nested;
@@ -310,6 +314,7 @@ describe("BitPacker Memory Layout & Offset Accuracy Test Suite", () => {
                 mul: () => node,
                 div: () => node,
                 add: () => node,
+                shiftLeft: () => node,
             };
             return node;
         };
@@ -364,9 +369,12 @@ describe("BitPacker Memory Layout & Offset Accuracy Test Suite", () => {
             shiftLeft: () => mockNode(),
             toInt: () => mockNode(),
             toUint: () => mockNode(),
+            toConst: () => mockNode(),
+            get: () => mockNode(),
         });
 
-        const tslPacker = new TSLPacker(schema, mockNode());
+        const tslPacker = new TSLPacker(schema);
+        tslPacker.setNode(mockNode());
         const tslView = tslPacker.view;
 
         expect(tslView.s8).toBeDefined();
