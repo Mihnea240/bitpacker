@@ -5,7 +5,7 @@ import { Bit, Float16, Float32, SignedBit } from "../types/bit";
 import { Struct } from "../types/struct";
 import { ArrayType, DataType, DataTypeKind } from "../types/type";
 import { extractBits } from "./extract-bits";
-import { TSLStorageAccessor } from "./storage";
+import { StorageLayout, TSLStorageAccessor } from "./storage";
 import { createTSLStructView, NumberNode } from "./view";
 
 export class TSLPacker<T extends Struct<Record<string, DataType>> = Struct<Record<string, DataType>>> {
@@ -34,8 +34,8 @@ export class TSLPacker<T extends Struct<Record<string, DataType>> = Struct<Recor
         return this.accessor.getBucket(bucketIndex);
     }
 
-    toTSLStruct(name: string) {
-        return this.accessor.toTSLStruct(name);
+    getStorageBufferType(): StorageLayout {
+        return this.accessor.getStorageBufferType();
     }
 
     getArrayElementOffset(array: ArrayType, index: NumberNode): NumberNode {

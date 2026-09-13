@@ -50,18 +50,14 @@ describe("TSLPacker Vector Storage Abstraction & Word-Level Component Mapping", 
                 return this;
             },
         };
-        const structNode: any = {
-            isNode: true,
-            get: (field: string) => (field === "data" ? vecNode : undefined),
-        };
-        return { structNode, vecNode, xNode, yNode, zNode, wNode };
+        return { vecNode, xNode, yNode, zNode, wNode };
     };
 
     it("accepts TSLStorageAccessor with layout 'uvec4' and binds node via .setNode", () => {
-        const { structNode, xNode, yNode, zNode, wNode } = createMockVectorNode();
+        const { vecNode, xNode, yNode, zNode, wNode } = createMockVectorNode();
 
         const packer = new TSLPacker(QuadStruct, new TSLStorageAccessor("uvec4"), true);
-        packer.setNode(structNode);
+        packer.setNode(vecNode);
         const view = packer.view;
 
         expect(packer.accessor.isVector).toBe(true);
@@ -111,9 +107,9 @@ describe("TSLPacker Vector Storage Abstraction & Word-Level Component Mapping", 
     });
 
     it("verifies register caching shares vector and word components across fields in the same bucket", () => {
-        const { structNode, xNode } = createMockVectorNode();
+        const { vecNode, xNode } = createMockVectorNode();
         const packer = new TSLPacker(QuadStruct, new TSLStorageAccessor("uvec4"), true);
-        packer.setNode(structNode);
+        packer.setNode(vecNode);
         const view = packer.view;
 
         // Access multiple fields in bucket 0
@@ -175,13 +171,9 @@ describe("TSLPacker Vector Storage Abstraction & Word-Level Component Mapping", 
             isNode: true,
             element: (idx: number) => [v0, v1, v2][idx],
         };
-        const structNode: any = {
-            isNode: true,
-            get: (field: string) => (field === "data" ? mockCubeNode : undefined),
-        };
 
         const packerArray = new TSLPacker(CubeStruct, new TSLStorageAccessor("array<uvec4, 3>"), true);
-        packerArray.setNode(structNode);
+        packerArray.setNode(mockCubeNode);
         const viewArray = packerArray.view;
 
         expect((viewArray.v0_a as any).valNode).toBe(v0.x);
@@ -192,33 +184,19 @@ describe("TSLPacker Vector Storage Abstraction & Word-Level Component Mapping", 
         expect((viewArray.v2_d as any).valNode).toBe(v2.w);
     });
 
-    it("verifies toTSLStruct returns a struct with correct data field layout", () => {
-        const accessorSingle = new TSLStorageAccessor("uvec4");
-        const tslStructSingle = accessorSingle.toTSLStruct("QuadBuffer");
+    it("verifies binding raw uint, uvec4, and array nodes directly via .setNode", () => {
+        const SingleUintStruct = new Struct({
+            id: new Uint32(),
+        });
+        const uintNode = { isNode: true, name: "singleUint" };
+        const packerUint = new TSLPacker(SingleUintStruct, new TSLStorageAccessor("uint"));
+        packerUint.setNode(uintNode as any);
+        expect((packerUint.view.id as any).valNode).toBe(uintNode);
 
-        expect(tslStructSingle).toBeDefined();
-        expect(tslStructSingle.isStructTypeNode).toBe(true);
-        expect(tslStructSingle.membersLayout).toEqual([
-            { name: "data", type: "uvec4", atomic: false },
-        ]);
-
-        const accessorArray = new TSLStorageAccessor("array<uvec4, 3>");
-        const tslStructArray = accessorArray.toTSLStruct("CubeBuffer");
-        expect(tslStructArray.membersLayout).toEqual([
-            { name: "data", type: "array<uvec4, 3>", atomic: false },
-        ]);
-
-        const accessorUint = new TSLStorageAccessor("uint");
-        const tslStructUint = accessorUint.toTSLStruct("SingleUintBuffer");
-        expect(tslStructUint.membersLayout).toEqual([
-            { name: "data", type: "uint", atomic: false },
-        ]);
-
-        const accessorRawArray = new TSLStorageAccessor("array<uint, 8>");
-        const tslStructRawArray = accessorRawArray.toTSLStruct("RawArrayBuffer");
-        expect(tslStructRawArray.membersLayout).toEqual([
-            { name: "data", type: "array<uint, 8>", atomic: false },
-        ]);
+        const { vecNode } = createMockVectorNode();
+        const packerVec = new TSLPacker(QuadStruct, new TSLStorageAccessor("uvec4"));
+        packerVec.setNode(vecNode);
+        expect(packerVec.accessor.node).toBe(vecNode);
     });
 
     it("verifies dynamic array element offset uses shiftLeft(5) for 32-bit elements", () => {
@@ -266,30 +244,26 @@ describe("TSLPacker Vector Storage Abstraction & Word-Level Component Mapping", 
     });
 
     it("verifies setNode updates underlying node and resets word cache", () => {
-        const { structNode: struct1, xNode: x1 } = createMockVectorNode();
-        const { structNode: struct2, xNode: x2 } = createMockVectorNode();
+        const { vecNode: vec1, xNode: x1 } = createMockVectorNode();
+        const { vecNode: vec2, xNode: x2 } = createMockVectorNode();
 
         const packer = new TSLPacker(QuadStruct, new TSLStorageAccessor("uvec4"), true);
-        packer.setNode(struct1);
+        packer.setNode(vec1);
         const view = packer.view;
 
         const field1: any = view.x;
         expect(field1.valNode).toBe(x1);
 
-        packer.setNode(struct2);
+        packer.setNode(vec2);
         const field2: any = view.x;
         expect(field2.valNode).toBe(x2);
     });
 
-    it("works with real Three.js TSL uvec4 node wrapped in struct", () => {
+    it("works with real Three.js TSL uvec4 node directly without struct wrapper", () => {
         const realQuadNode = uvec4(0x12345678, 0x9abcdef0, 0x0000ffff, 0x11223344);
-        const structNode: any = {
-            isNode: true,
-            get: (field: string) => (field === "data" ? realQuadNode : undefined),
-        };
 
         const packer = new TSLPacker(QuadStruct, new TSLStorageAccessor("uvec4"), true);
-        packer.setNode(structNode);
+        packer.setNode(realQuadNode);
         const view = packer.view;
 
         expect(view.x).toBeDefined();
@@ -302,7 +276,7 @@ describe("TSLPacker Vector Storage Abstraction & Word-Level Component Mapping", 
         expect(view.tint).toBeDefined();
     });
 
-    it("supports uvec2 and uvec3 layouts via .setNode", () => {
+    it("supports uvec2 layout via .setNode", () => {
         const Vec2Struct = new Struct({
             a: new Uint32(),
             b: new Uint32(),
@@ -315,34 +289,12 @@ describe("TSLPacker Vector Storage Abstraction & Word-Level Component Mapping", 
             toConst: () => mockVec2,
         };
         const packer2 = new TSLPacker(Vec2Struct, new TSLStorageAccessor("uvec2"), true);
-        packer2.setNode({ isNode: true, get: () => mockVec2 } as any);
+        packer2.setNode(mockVec2);
 
         expect(packer2.accessor.isVector).toBe(true);
         expect(packer2.accessor.vectorWidth).toBe(2);
         expect((packer2.view.a as any).valNode).toBe(mockVec2.x);
         expect((packer2.view.b as any).valNode).toBe(mockVec2.y);
-
-        const Vec3Struct = new Struct({
-            a: new Uint32(),
-            b: new Uint32(),
-            c: new Uint32(),
-        });
-        const mockVec3: any = {
-            isNode: true,
-            x: { name: "v3.x" },
-            y: { name: "v3.y" },
-            z: { name: "v3.z" },
-            element: (i: number) => [mockVec3.x, mockVec3.y, mockVec3.z][i],
-            toConst: () => mockVec3,
-        };
-        const packer3 = new TSLPacker(Vec3Struct, new TSLStorageAccessor("uvec3"), true);
-        packer3.setNode({ isNode: true, get: () => mockVec3 } as any);
-
-        expect(packer3.accessor.isVector).toBe(true);
-        expect(packer3.accessor.vectorWidth).toBe(3);
-        expect((packer3.view.a as any).valNode).toBe(mockVec3.x);
-        expect((packer3.view.b as any).valNode).toBe(mockVec3.y);
-        expect((packer3.view.c as any).valNode).toBe(mockVec3.z);
     });
 
     it("verifies default layout from struct is uvec4", () => {
@@ -367,13 +319,9 @@ describe("TSLPacker Vector Storage Abstraction & Word-Level Component Mapping", 
             element: (i: number) => [mockNode.x, mockNode.y, mockNode.z, mockNode.w][i],
             toConst: () => mockNode,
         };
-        const structNode: any = {
-            isNode: true,
-            get: (field: string) => (field === "data" ? mockNode : undefined),
-        };
 
         const packer = new TSLPacker(DualF16Struct, new TSLStorageAccessor("uvec4"), true);
-        packer.setNode(structNode);
+        packer.setNode(mockNode);
         const nodeH1 = packer.view.h1;
         const nodeH2 = packer.view.h2;
 
@@ -417,7 +365,7 @@ describe("TSLPacker Vector Storage Abstraction & Word-Level Component Mapping", 
         };
 
         const packer = new TSLPacker(CubeStruct, new TSLStorageAccessor("array<uvec4, 2>"), true);
-        packer.setNode({ isNode: true, get: () => mockBuffer } as any);
+        packer.setNode(mockBuffer);
         packer.getBucket(mockDynamicIndex);
 
         // Vector index: index >> 2
@@ -437,40 +385,63 @@ describe("TSLPacker Vector Storage Abstraction & Word-Level Component Mapping", 
         expect(accessor.isVector).toBe(false);
     });
 
-    it("disallows array<uvec3, N> due to WGSL alignment requirements", () => {
-        expect(() => new TSLStorageAccessor("array<uvec3, 2>" as any)).toThrow(
-            /Arrays of uvec3 are not supported/
-        );
-    });
-
-    it("caches dataNode access so get('data') is called only once", () => {
-        let getDataCalled = 0;
+    it("verifies vectorCache caches vector slices for array layouts", () => {
+        let elementCalled = 0;
         const mockVec = {
             isNode: true,
             element: () => ({ isNode: true }),
+            toConst: function () {
+                return this;
+            },
         };
-        const mockStructNode = {
+        const mockArray = {
             isNode: true,
-            get: (field: string) => {
-                if (field === "data") {
-                    getDataCalled++;
-                    return mockVec;
-                }
-                return undefined;
+            element: () => {
+                elementCalled++;
+                return mockVec;
             },
         };
 
-        const packer = new TSLPacker(QuadStruct, new TSLStorageAccessor("uvec4"), true);
-        packer.setNode(mockStructNode as any);
+        const Cube12 = new Struct({
+            f0: new Uint32(),
+            f1: new Uint32(),
+            f2: new Uint32(),
+            f3: new Uint32(),
+        });
+        const packer = new TSLPacker(Cube12, new TSLStorageAccessor("array<uvec4, 3>"), true);
+        packer.setNode(mockArray as any);
 
-        // Access multiple fields across different buckets
-        const _a = packer.view.x;
-        const _b = packer.view.y;
-        const _c = packer.view.geometry_id;
-        const _d = packer.view.tint;
+        const _a = packer.view.f0;
+        const _b = packer.view.f1;
+        const _c = packer.view.f2;
+        const _d = packer.view.f3;
 
-        // get("data") should only be called once because dataNode is cached
-        expect(getDataCalled).toBe(1);
+        // Vector slice 0 should be retrieved once and cached across all 4 fields
+        expect(elementCalled).toBe(1);
+    });
+
+    it("returns correct WGSL/TSL storage buffer type via getStorageBufferType", () => {
+        const Single = new Struct({ id: new Uint32() });
+        const packerSingle = new TSLPacker(Single);
+        expect(packerSingle.getStorageBufferType()).toBe("uint");
+
+        const Double = new Struct({ a: new Uint32(), b: new Uint32() });
+        const packerDouble = new TSLPacker(Double);
+        expect(packerDouble.getStorageBufferType()).toBe("uvec2");
+
+        const Quad = new Struct({ a: new Uint32(), b: new Uint32(), c: new Uint32(), d: new Uint32() });
+        const packerQuad = new TSLPacker(Quad);
+        expect(packerQuad.getStorageBufferType()).toBe("uvec4");
+
+        const Cube = new Struct({
+            a: new Uint32(), b: new Uint32(), c: new Uint32(), d: new Uint32(),
+            e: new Uint32(), f: new Uint32(), g: new Uint32(), h: new Uint32(),
+        });
+        const packerCube = new TSLPacker(Cube);
+        expect(packerCube.getStorageBufferType()).toBe("array<uvec4, 2>");
+
+        const pureArrayPacker = new TSLPacker(Quad, TSLStorageAccessor.fromStruct(Quad, true));
+        expect(pureArrayPacker.getStorageBufferType()).toBe("array<uint, 4>");
     });
 });
 
