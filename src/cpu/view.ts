@@ -1,17 +1,24 @@
-import type { Bit, Float16, Float32, SignedBit } from "../types/bit";
-import type { Struct } from "../types/struct";
+import { Struct } from "../types/struct";
 import { ArrayType, DataTypeKind } from "../types/type";
-import type { DataViewPacker } from "./packer";
+import { DataViewPacker } from "./packer";
 
-const cpuStructViewCache = new WeakMap<Struct, any>();
-const cpuArrayViewCache = new WeakMap<ArrayType, any>();
+const cpuStructViewCache = new WeakMap<Struct, Map<string, any>>();
+const cpuArrayViewCache = new WeakMap<ArrayType, Map<string, any>>();
 
-const $packer = Symbol("packer");
-const $baseOffset = Symbol("baseOffset");
-const $elementView = Symbol("elementView");
+export const $packer = Symbol("packer");
+export const $baseOffset = Symbol("baseOffset");
+export const $elementView = Symbol("elementView");
 
-export function createCPUStructView<T extends Struct<any> = Struct<any>>(struct: T) {
-    let cached = cpuStructViewCache.get(struct);
+export function createCPUStructView<T extends Struct<any> = Struct<any>>(struct: T, packer?: DataViewPacker) {
+    packer ??= new DataViewPacker(struct);
+
+    const key = packer.getCacheKey();
+    let classMap = cpuStructViewCache.get(struct);
+    if (!classMap) {
+        classMap = new Map();
+        cpuStructViewCache.set(struct, classMap);
+    }
+    let cached = classMap.get(key);
     if (cached) return cached;
 
     const viewClass = class {
@@ -19,8 +26,8 @@ export function createCPUStructView<T extends Struct<any> = Struct<any>>(struct:
         [$baseOffset]: number;
         [key: string]: any;
 
-        constructor(packer: DataViewPacker, baseOffset: number = 0) {
-            this[$packer] = packer;
+        constructor(p: DataViewPacker, baseOffset: number = 0) {
+            this[$packer] = p;
             this[$baseOffset] = baseOffset;
 
             for (const fieldName in struct.fields) {
@@ -29,11 +36,11 @@ export function createCPUStructView<T extends Struct<any> = Struct<any>>(struct:
                 const relativeOffset = field.offset - struct.offset;
 
                 if (kind === DataTypeKind.Struct) {
-                    const FieldViewClass = createCPUStructView(field as Struct);
-                    this[fieldName] = new FieldViewClass(packer, baseOffset + relativeOffset);
+                    const FieldViewClass = createCPUStructView(field as Struct, p);
+                    this[fieldName] = new FieldViewClass(p, baseOffset + relativeOffset);
                 } else if (kind === DataTypeKind.Array) {
-                    const FieldViewClass = createCPUArrayView(field as ArrayType);
-                    this[fieldName] = new FieldViewClass(packer, baseOffset + relativeOffset);
+                    const FieldViewClass = createCPUArrayView(field as ArrayType, p);
+                    this[fieldName] = new FieldViewClass(p, baseOffset + relativeOffset);
                 }
             }
         }
@@ -53,79 +60,40 @@ export function createCPUStructView<T extends Struct<any> = Struct<any>>(struct:
                 }
             }
         }
-
-        static {
-            for (const fieldName in struct.fields) {
-                const field = struct.fields[fieldName];
-                const kind = field.getKind();
-
-                if (kind === DataTypeKind.Struct || kind === DataTypeKind.Array) continue;
-
-                const relativeOffset = field.offset - struct.offset;
-                let get: () => number;
-                let set: (value: number) => void;
-
-                switch (kind) {
-                    case DataTypeKind.Bit: {
-                        const bitField = field as Bit;
-                        get = function (this: any) {
-                            return this[$packer].getBit(bitField, this[$baseOffset] + relativeOffset);
-                        };
-                        set = function (this: any, value: number) {
-                            this[$packer].setBit(bitField, this[$baseOffset] + relativeOffset, value);
-                        };
-                        break;
-                    }
-                    case DataTypeKind.SignedBit: {
-                        const signedField = field as SignedBit;
-                        get = function (this: any) {
-                            return this[$packer].getSignedBit(signedField, this[$baseOffset] + relativeOffset);
-                        };
-                        set = function (this: any, value: number) {
-                            this[$packer].setSignedBit(signedField, this[$baseOffset] + relativeOffset, value);
-                        };
-                        break;
-                    }
-                    case DataTypeKind.Float16: {
-                        const f16Field = field as Float16;
-                        get = function (this: any) {
-                            return this[$packer].getFloat16(f16Field, this[$baseOffset] + relativeOffset);
-                        };
-                        set = function (this: any, value: number) {
-                            this[$packer].setFloat16(f16Field, this[$baseOffset] + relativeOffset, value);
-                        };
-                        break;
-                    }
-                    case DataTypeKind.Float32: {
-                        const f32Field = field as Float32;
-                        get = function (this: any) {
-                            return this[$packer].getFloat32(f32Field, this[$baseOffset] + relativeOffset);
-                        };
-                        set = function (this: any, value: number) {
-                            this[$packer].setFloat32(f32Field, this[$baseOffset] + relativeOffset, value);
-                        };
-                        break;
-                    }
-                    default:
-                        throw new Error(`Unsupported type: ${kind}`);
-                }
-
-                Object.defineProperty(this.prototype, fieldName, {
-                    get,
-                    set,
-                    enumerable: true,
-                    configurable: true
-                });
-            }
-        }
     };
 
-    cpuStructViewCache.set(struct, viewClass);
+    for (const fieldName in struct.fields) {
+        const field = struct.fields[fieldName];
+        const kind = field.getKind();
+
+        if (kind === DataTypeKind.Struct || kind === DataTypeKind.Array) continue;
+
+        const relativeOffset = field.offset - struct.offset;
+        const get = packer.get(field, relativeOffset);
+        const set = packer.set(field, relativeOffset);
+
+        Object.defineProperty(viewClass.prototype, fieldName, {
+            get,
+            set,
+            enumerable: true,
+            configurable: true
+        });
+    }
+
+    classMap.set(key, viewClass);
     return viewClass;
 }
 
-export function createCPUArrayView(arrayType: ArrayType) {
-    let cached = cpuArrayViewCache.get(arrayType);
+export function createCPUArrayView(arrayType: ArrayType, packer?: DataViewPacker) {
+    packer ??= new DataViewPacker(new Struct({ arr: arrayType }));
+
+    const key = packer.getCacheKey();
+    let classMap = cpuArrayViewCache.get(arrayType);
+    if (!classMap) {
+        classMap = new Map();
+        cpuArrayViewCache.set(arrayType, classMap);
+    }
+    let cached = classMap.get(key);
     if (cached) return cached;
 
     const subtype = arrayType.elementType;
@@ -133,18 +101,18 @@ export function createCPUArrayView(arrayType: ArrayType) {
 
     if (kind === DataTypeKind.Array || kind === DataTypeKind.Struct) {
         const ElementViewClass = kind === DataTypeKind.Array ?
-            createCPUArrayView(subtype as ArrayType) :
-            createCPUStructView(subtype as Struct);
+            createCPUArrayView(subtype as ArrayType, packer) :
+            createCPUStructView(subtype as Struct, packer);
 
         const ComplexClass = class CPUComplexArrayView {
             [$elementView]: any;
             [$packer]: DataViewPacker;
             [$baseOffset]: number;
 
-            constructor(packer: DataViewPacker, baseOffset: number = 0) {
-                this[$packer] = packer;
+            constructor(p: DataViewPacker, baseOffset: number = 0) {
+                this[$packer] = p;
                 this[$baseOffset] = baseOffset;
-                this[$elementView] = new ElementViewClass(packer, baseOffset);
+                this[$elementView] = new ElementViewClass(p, baseOffset);
             }
 
             get length(): number {
@@ -197,7 +165,7 @@ export function createCPUArrayView(arrayType: ArrayType) {
             }
         };
 
-        cpuArrayViewCache.set(arrayType, ComplexClass);
+        classMap.set(key, ComplexClass);
         return ComplexClass;
     }
 
@@ -207,8 +175,8 @@ export function createCPUArrayView(arrayType: ArrayType) {
         declare get: (index: number) => number;
         declare set: (index: number, value: number) => void;
 
-        constructor(packer: DataViewPacker, baseOffset: number = 0) {
-            this[$packer] = packer;
+        constructor(p: DataViewPacker, baseOffset: number = 0) {
+            this[$packer] = p;
             this[$baseOffset] = baseOffset;
         }
 
@@ -241,63 +209,12 @@ export function createCPUArrayView(arrayType: ArrayType) {
                 yield [i, this.get(i)];
             }
         }
-
-        static {
-            switch (kind) {
-                case DataTypeKind.Bit: {
-                    const elem = subtype as Bit;
-                    this.prototype.get = function (index: number): number {
-                        const elementOffset = this[$packer].getArrayElementOffset(arrayType, index);
-                        return this[$packer].getBit(elem, this[$baseOffset] + elementOffset);
-                    };
-                    this.prototype.set = function (index: number, value: number): void {
-                        const elementOffset = this[$packer].getArrayElementOffset(arrayType, index);
-                        this[$packer].setBit(elem, this[$baseOffset] + elementOffset, value);
-                    };
-                    break;
-                }
-                case DataTypeKind.SignedBit: {
-                    const elem = subtype as SignedBit;
-                    this.prototype.get = function (index: number): number {
-                        const elementOffset = this[$packer].getArrayElementOffset(arrayType, index);
-                        return this[$packer].getSignedBit(elem, this[$baseOffset] + elementOffset);
-                    };
-                    this.prototype.set = function (index: number, value: number): void {
-                        const elementOffset = this[$packer].getArrayElementOffset(arrayType, index);
-                        this[$packer].setSignedBit(elem, this[$baseOffset] + elementOffset, value);
-                    };
-                    break;
-                }
-                case DataTypeKind.Float16: {
-                    const elem = subtype as Float16;
-                    this.prototype.get = function (index: number): number {
-                        const elementOffset = this[$packer].getArrayElementOffset(arrayType, index);
-                        return this[$packer].getFloat16(elem, this[$baseOffset] + elementOffset);
-                    };
-                    this.prototype.set = function (index: number, value: number): void {
-                        const elementOffset = this[$packer].getArrayElementOffset(arrayType, index);
-                        this[$packer].setFloat16(elem, this[$baseOffset] + elementOffset, value);
-                    };
-                    break;
-                }
-                case DataTypeKind.Float32: {
-                    const elem = subtype as Float32;
-                    this.prototype.get = function (index: number): number {
-                        const elementOffset = this[$packer].getArrayElementOffset(arrayType, index);
-                        return this[$packer].getFloat32(elem, this[$baseOffset] + elementOffset);
-                    };
-                    this.prototype.set = function (index: number, value: number): void {
-                        const elementOffset = this[$packer].getArrayElementOffset(arrayType, index);
-                        this[$packer].setFloat32(elem, this[$baseOffset] + elementOffset, value);
-                    };
-                    break;
-                }
-                default:
-                    throw new Error(`Unsupported array element type: ${kind}`);
-            }
-        }
     };
 
-    cpuArrayViewCache.set(arrayType, PrimitiveClass);
+    PrimitiveClass.prototype.get = packer.get(arrayType);
+    PrimitiveClass.prototype.set = packer.set(arrayType);
+
+    classMap.set(key, PrimitiveClass);
     return PrimitiveClass;
 }
+ 

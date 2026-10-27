@@ -428,67 +428,307 @@ describe("BitPacker Memory Layout & Offset Accuracy Test Suite", () => {
         expect(packer.struct).toBe(CollisionSchema);
     });
 
-    it("measures raw CPU throughput: DataViewPacker vs Uint32Packer (1,000,000 get/set cycles)", () => {
-        const dvSchema = new Struct({
-            id: new Bit(10),
-            flags: new Bit(6),
-            health: new Uint16(),
-            pos: new Float32()
+    it("verifies deep multi-level hierarchical struct topology (3-level entity tree)", () => {
+        const Vec3H = new Struct({
+            x: new Float16(),
+            y: new Float16(),
+            z: new Float16(),
         });
 
-        const u32Schema = dvSchema.clone();
+        const Quat10 = new Struct({
+            x: new SignedBit(10),
+            y: new SignedBit(10),
+            z: new SignedBit(10),
+            w: new SignedBit(10),
+        });
 
-        const { view: dvView } = createDataViewPacker(dvSchema);
-        const { view: u32View } = createUint32Packer(u32Schema);
+        const Transform = new Struct({
+            position: Vec3H,
+            rotation: Quat10,
+            uniformScale: new Float16(),
+        });
 
-        // Warm up V8 JIT for DataViewPacker
-        let dvSink = 0;
-        for (let i = 0; i < 50_000; i++) {
-            dvView.id = i & 1023;
-            dvView.flags = i & 63;
-            dvView.health = i & 65535;
-            dvView.pos = i * 0.1;
-            dvSink = (dvSink + dvView.id + dvView.flags + dvView.health + (dvView.pos | 0)) | 0;
+        const Physics = new Struct({
+            velocity: Vec3H.clone(),
+            mass: new Float32(),
+            flags: new Bit(6),
+        });
+
+        const EntitySchema = new Struct({
+            entityId: new Uint16(),
+            active: new Bit(1),
+            transform: Transform,
+            physics: Physics,
+        });
+
+        for (const createPacker of [createDataViewPacker, createUint32Packer]) {
+            const { view } = createPacker(EntitySchema);
+
+            view.entityId = 42000;
+            view.active = 1;
+
+            // Level 2 & 3: Transform
+            view.transform.position.x = 10.5;
+            view.transform.position.y = -20.25;
+            view.transform.position.z = 0.5;
+            view.transform.rotation.x = -512;
+            view.transform.rotation.y = 511;
+            view.transform.rotation.z = -1;
+            view.transform.rotation.w = 0;
+            view.transform.uniformScale = 2.0;
+
+            // Level 2 & 3: Physics
+            view.physics.velocity.x = -1.5;
+            view.physics.velocity.y = 3.0;
+            view.physics.velocity.z = 0.0;
+            view.physics.mass = 99.75;
+            view.physics.flags = 0b101101;
+
+            expect(view.entityId).toBe(42000);
+            expect(view.active).toBe(1);
+            expect(view.transform.position.x).toBe(10.5);
+            expect(view.transform.position.y).toBe(-20.25);
+            expect(view.transform.position.z).toBe(0.5);
+            expect(view.transform.rotation.x).toBe(-512);
+            expect(view.transform.rotation.y).toBe(511);
+            expect(view.transform.rotation.z).toBe(-1);
+            expect(view.transform.rotation.w).toBe(0);
+            expect(view.transform.uniformScale).toBe(2.0);
+
+            expect(view.physics.velocity.x).toBe(-1.5);
+            expect(view.physics.velocity.y).toBe(3.0);
+            expect(view.physics.velocity.z).toBe(0.0);
+            expect(Math.abs(view.physics.mass - 99.75)).toBeLessThan(0.0001);
+            expect(view.physics.flags).toBe(0b101101);
+        }
+    });
+
+    it("verifies multi-dimensional array topology (array of structs containing arrays)", () => {
+        const Cell = new Struct({
+            terrain: new Bit(3),
+            elevation: new SignedBit(7),
+            resources: new ArrayType(new Bit(4), 3),
+        });
+
+        const Chunk = new Struct({
+            chunkId: new Bit(10),
+            cells: new ArrayType(Cell, 4),
+        });
+
+        for (const createPacker of [createDataViewPacker, createUint32Packer]) {
+            const { view } = createPacker(Chunk);
+
+            view.chunkId = 777;
+
+            for (let i = 0; i < 4; i++) {
+                const cell = view.cells.get(i);
+                cell.terrain = i + 1;
+                cell.elevation = (i % 2 === 0 ? 1 : -1) * (i * 10 + 5);
+                cell.resources.set(0, i * 2);
+                cell.resources.set(1, i * 3);
+                cell.resources.set(2, 15 - i);
+            }
+
+            expect(view.chunkId).toBe(777);
+
+            for (let i = 0; i < 4; i++) {
+                const cell = view.cells.get(i);
+                expect(cell.terrain).toBe(i + 1);
+                expect(cell.elevation).toBe((i % 2 === 0 ? 1 : -1) * (i * 10 + 5));
+                expect(cell.resources.get(0)).toBe(i * 2);
+                expect(cell.resources.get(1)).toBe(i * 3);
+                expect(cell.resources.get(2)).toBe(15 - i);
+            }
+        }
+    });
+
+    it("verifies particle system topology with nested RGB struct and lifetime curve array", () => {
+        const RGB565 = new Struct({
+            r: new Bit(5),
+            g: new Bit(6),
+            b: new Bit(5),
+        });
+
+        const Particle = new Struct({
+            alive: new Bit(1),
+            age: new Bit(9),
+            color: RGB565,
+            lifetimeSamples: new ArrayType(new Float16(), 4),
+        });
+
+        const ParticleSystem = new Struct({
+            systemId: new Uint8(),
+            particles: new ArrayType(Particle, 3),
+        });
+
+        for (const createPacker of [createDataViewPacker, createUint32Packer]) {
+            const { view } = createPacker(ParticleSystem);
+
+            view.systemId = 128;
+
+            const p0 = view.particles.get(0);
+            p0.alive = 1;
+            p0.age = 250;
+            p0.color.r = 31;
+            p0.color.g = 63;
+            p0.color.b = 0;
+            p0.lifetimeSamples.set(0, 0.0);
+            p0.lifetimeSamples.set(1, 0.33);
+            p0.lifetimeSamples.set(2, 0.66);
+            p0.lifetimeSamples.set(3, 1.0);
+
+            const p1 = view.particles.get(1);
+            p1.alive = 0;
+            p1.age = 0;
+            p1.color.r = 0;
+            p1.color.g = 32;
+            p1.color.b = 31;
+            p1.lifetimeSamples.set(0, 10.5);
+            p1.lifetimeSamples.set(1, 20.5);
+            p1.lifetimeSamples.set(2, 30.5);
+            p1.lifetimeSamples.set(3, 40.5);
+
+            const check0 = view.particles.get(0);
+            expect(check0.alive).toBe(1);
+            expect(check0.age).toBe(250);
+            expect(check0.color.r).toBe(31);
+            expect(check0.color.g).toBe(63);
+            expect(check0.color.b).toBe(0);
+            expect(Math.abs(check0.lifetimeSamples.get(0) - 0.0)).toBeLessThan(0.01);
+            expect(Math.abs(check0.lifetimeSamples.get(1) - 0.33)).toBeLessThan(0.01);
+            expect(Math.abs(check0.lifetimeSamples.get(2) - 0.66)).toBeLessThan(0.01);
+            expect(Math.abs(check0.lifetimeSamples.get(3) - 1.0)).toBeLessThan(0.01);
+
+            const check1 = view.particles.get(1);
+            expect(check1.alive).toBe(0);
+            expect(check1.age).toBe(0);
+            expect(check1.color.r).toBe(0);
+            expect(check1.color.g).toBe(32);
+            expect(check1.color.b).toBe(31);
+            expect(check1.lifetimeSamples.get(0)).toBe(10.5);
+            expect(check1.lifetimeSamples.get(1)).toBe(20.5);
+            expect(check1.lifetimeSamples.get(2)).toBe(30.5);
+            expect(check1.lifetimeSamples.get(3)).toBe(40.5);
+        }
+    });
+
+    it("verifies heterogeneous bucket stress topology across MSB and LSB pack modes", () => {
+        const StressSchema = new Struct({
+            b1: new Bit(1),
+            b3: new Bit(3),
+            b5: new Bit(5),
+            b7: new Bit(7),
+            s9: new SignedBit(9),
+            b11: new Bit(11),
+            s13: new SignedBit(13),
+            f16: new Float16(),
+            b17: new Bit(17),
+            s19: new SignedBit(19),
+            f32: new Float32(),
+            u32: new Uint32(),
+            s32: new SignedBit(32),
+        });
+
+        for (const packMsb of [true, false]) {
+            const dv = new DataViewPacker(StressSchema, packMsb, true);
+            const u32 = new Uint32Packer(StressSchema.clone(), packMsb);
+            const dvBuf = dv.setBuffer();
+            const u32Buf = u32.setBuffer();
+
+            const testVals = {
+                b1: 1,
+                b3: 7,
+                b5: 31,
+                b7: 127,
+                s9: -256,
+                b11: 2047,
+                s13: -4096,
+                f16: -12.5,
+                b17: 131071,
+                s19: -262144,
+                f32: 12345.678,
+                u32: 0xDEADBEEF >>> 0,
+                s32: -123456789,
+            };
+
+            for (const [k, v] of Object.entries(testVals)) {
+                (dv.view as any)[k] = v;
+                (u32.view as any)[k] = v;
+            }
+
+            for (const [k, v] of Object.entries(testVals)) {
+                if (k === "f32") {
+                    expect(Math.abs((dv.view as any)[k] - v)).toBeLessThan(0.01);
+                    expect(Math.abs((u32.view as any)[k] - v)).toBeLessThan(0.01);
+                } else {
+                    expect((dv.view as any)[k]).toBe(v);
+                    expect((u32.view as any)[k]).toBe(v);
+                }
+            }
+
+            const dvU8 = new Uint8Array(dvBuf);
+            const u32U8 = new Uint8Array(u32Buf);
+            expect(Array.from(dvU8)).toEqual(Array.from(u32U8));
+        }
+    });
+
+    it("verifies contiguous multi-instance buffer scanning with nested sub-structs", () => {
+        const RecordSchema = new Struct({
+            id: new Bit(8),
+            status: new Bit(2),
+            coords: new Struct({
+                x: new SignedBit(11),
+                y: new SignedBit(11),
+            }),
+            temperature: new Float16(),
+        });
+
+        const RECORD_COUNT = 10;
+        const stride = RecordSchema.bucketStride * 4;
+        const totalBytes = RECORD_COUNT * stride;
+
+        const dvBuffer = new ArrayBuffer(totalBytes);
+        const u32Buffer = new ArrayBuffer(totalBytes);
+
+        const dvPacker = new DataViewPacker(RecordSchema);
+        dvPacker.setBuffer(dvBuffer);
+
+        const u32Packer = new Uint32Packer(RecordSchema.clone());
+        u32Packer.setBuffer(u32Buffer);
+
+        for (let i = 0; i < RECORD_COUNT; i++) {
+            dvPacker.setBaseOffset(i * stride);
+            dvPacker.view.id = (i + 1) * 10;
+            dvPacker.view.status = i % 4;
+            dvPacker.view.coords.x = -100 + i * 20;
+            dvPacker.view.coords.y = 500 - i * 50;
+            dvPacker.view.temperature = 20.0 + i * 1.5;
+
+            u32Packer.setBaseOffset(i * stride);
+            u32Packer.view.id = (i + 1) * 10;
+            u32Packer.view.status = i % 4;
+            u32Packer.view.coords.x = -100 + i * 20;
+            u32Packer.view.coords.y = 500 - i * 50;
+            u32Packer.view.temperature = 20.0 + i * 1.5;
         }
 
-        const N = 1_000_000;
-        const dvStart = performance.now();
-        for (let i = 0; i < N; i++) {
-            dvView.id = i;
-            dvView.flags = i;
-            dvView.health = i;
-            dvView.pos = 3.14;
-            dvSink = (dvSink + dvView.id + dvView.flags + dvView.health + (dvView.pos | 0)) | 0;
-        }
-        const dvElapsed = performance.now() - dvStart;
+        for (let i = 0; i < RECORD_COUNT; i++) {
+            dvPacker.setBaseOffset(i * stride);
+            expect(dvPacker.view.id).toBe((i + 1) * 10);
+            expect(dvPacker.view.status).toBe(i % 4);
+            expect(dvPacker.view.coords.x).toBe(-100 + i * 20);
+            expect(dvPacker.view.coords.y).toBe(500 - i * 50);
+            expect(dvPacker.view.temperature).toBe(20.0 + i * 1.5);
 
-        // Warm up V8 JIT for Uint32Packer
-        let u32Sink = 0;
-        for (let i = 0; i < 50_000; i++) {
-            u32View.id = i & 1023;
-            u32View.flags = i & 63;
-            u32View.health = i & 65535;
-            u32View.pos = i * 0.1;
-            u32Sink = (u32Sink + u32View.id + u32View.flags + u32View.health + (u32View.pos | 0)) | 0;
+            u32Packer.setBaseOffset(i * stride);
+            expect(u32Packer.view.id).toBe((i + 1) * 10);
+            expect(u32Packer.view.status).toBe(i % 4);
+            expect(u32Packer.view.coords.x).toBe(-100 + i * 20);
+            expect(u32Packer.view.coords.y).toBe(500 - i * 50);
+            expect(u32Packer.view.temperature).toBe(20.0 + i * 1.5);
         }
 
-        const u32Start = performance.now();
-        for (let i = 0; i < N; i++) {
-            u32View.id = i;
-            u32View.flags = i;
-            u32View.health = i;
-            u32View.pos = 3.14;
-            u32Sink = (u32Sink + u32View.id + u32View.flags + u32View.health + (u32View.pos | 0)) | 0;
-        }
-        const u32Elapsed = performance.now() - u32Start;
-
-        console.log(`\n  ⚡ [DataViewPacker] 1,000,000 cycles (8M ops): ${dvElapsed.toFixed(2)} ms (${((N * 8) / (dvElapsed / 1000) / 1_000_000).toFixed(2)}M ops/sec)`);
-        console.log(`  ⚡ [Uint32Packer]   1,000,000 cycles (8M ops): ${u32Elapsed.toFixed(2)} ms (${((N * 8) / (u32Elapsed / 1000) / 1_000_000).toFixed(2)}M ops/sec)`);
-        console.log(`  ⚡ Speedup: ${(dvElapsed / u32Elapsed).toFixed(2)}x faster\n`);
-
-        expect(u32Sink).toBe(dvSink);
-        expect(dvElapsed).toBeGreaterThan(0);
-        expect(u32Elapsed).toBeGreaterThan(0);
+        expect(Array.from(new Uint8Array(dvBuffer))).toEqual(Array.from(new Uint8Array(u32Buffer)));
     });
 
     it("verifies JSON serialization and deserialization (compact format round-tripping)", () => {
