@@ -70,6 +70,7 @@ export class ArrayType<TElem extends DataType = DataType> extends DataType {
     }
 
     updateOffsets(baseOffset: number) {
+        this.elementType.updateOffsets(0);
         const elemSize = this.elementType.SIZE;
         const space = 32 - (baseOffset & 31);
 

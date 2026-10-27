@@ -1,8 +1,19 @@
 import { describe, expect, it } from "vitest";
-import { ArrayType, Bit, DataViewPacker, Float16, Float32, Int8, SignedBit, Struct, TSLPacker, Uint16, Uint32, Uint8 } from "../src";
+import { ArrayType, Bit, DataViewPacker, Float16, Float32, Int8, SignedBit, Struct, TSLPacker, Uint16, Uint32, Uint32Packer, Uint8 } from "../src";
 
 const createDataViewPacker = <T extends Struct<any>>(struct: T, packMsbFirst = true, littleEndian = true) => {
     const packer = new DataViewPacker(struct, packMsbFirst, littleEndian);
+    const buffer = packer.setBuffer();
+
+    return {
+        packer,
+        buffer,
+        view: packer.view
+    };
+};
+
+const createUint32Packer = <T extends Struct<any>>(struct: T, packMsbFirst = true) => {
+    const packer = new Uint32Packer(struct, packMsbFirst);
     const buffer = packer.setBuffer();
 
     return {
@@ -417,45 +428,67 @@ describe("BitPacker Memory Layout & Offset Accuracy Test Suite", () => {
         expect(packer.struct).toBe(CollisionSchema);
     });
 
-    it("measures raw CPU throughput (1,000,000 get/set cycles)", () => {
-        const schema = new Struct({
+    it("measures raw CPU throughput: DataViewPacker vs Uint32Packer (1,000,000 get/set cycles)", () => {
+        const dvSchema = new Struct({
             id: new Bit(10),
             flags: new Bit(6),
             health: new Uint16(),
             pos: new Float32()
         });
 
-        const { view } = createDataViewPacker(schema);
+        const u32Schema = dvSchema.clone();
 
-        // Warm up V8 JIT
+        const { view: dvView } = createDataViewPacker(dvSchema);
+        const { view: u32View } = createUint32Packer(u32Schema);
+
+        // Warm up V8 JIT for DataViewPacker
+        let dvSink = 0;
         for (let i = 0; i < 50_000; i++) {
-            view.id = i & 1023;
-            view.flags = i & 63;
-            view.health = i & 65535;
-            view.pos = i * 0.1;
-            const _ = view.id + view.flags + view.health + view.pos;
+            dvView.id = i & 1023;
+            dvView.flags = i & 63;
+            dvView.health = i & 65535;
+            dvView.pos = i * 0.1;
+            dvSink = (dvSink + dvView.id + dvView.flags + dvView.health + (dvView.pos | 0)) | 0;
         }
 
         const N = 1_000_000;
-        const start = performance.now();
+        const dvStart = performance.now();
         for (let i = 0; i < N; i++) {
-            view.id = 500;
-            view.flags = 30;
-            view.health = 1200;
-            view.pos = 3.14;
-            const a = view.id;
-            const b = view.flags;
-            const c = view.health;
-            const d = view.pos;
+            dvView.id = i;
+            dvView.flags = i;
+            dvView.health = i;
+            dvView.pos = 3.14;
+            dvSink = (dvSink + dvView.id + dvView.flags + dvView.health + (dvView.pos | 0)) | 0;
         }
-        const elapsed = performance.now() - start;
+        const dvElapsed = performance.now() - dvStart;
 
-        console.log(`\n  ⚡ Benchmark: 1,000,000 cycles (8,000,000 field get/set ops): ${elapsed.toFixed(2)} ms`);
-        console.log(`  ⚡ Per cycle (4 writes + 4 reads): ${(elapsed * 1_000_000 / N).toFixed(2)} nanoseconds`);
-        console.log(`  ⚡ Per individual get/set: ${(elapsed * 1_000_000 / (N * 8)).toFixed(2)} nanoseconds`);
-        console.log(`  ⚡ Throughput: ${((N * 8) / (elapsed / 1000) / 1_000_000).toFixed(2)} million ops/second\n`);
+        // Warm up V8 JIT for Uint32Packer
+        let u32Sink = 0;
+        for (let i = 0; i < 50_000; i++) {
+            u32View.id = i & 1023;
+            u32View.flags = i & 63;
+            u32View.health = i & 65535;
+            u32View.pos = i * 0.1;
+            u32Sink = (u32Sink + u32View.id + u32View.flags + u32View.health + (u32View.pos | 0)) | 0;
+        }
 
-        expect(elapsed).toBeGreaterThan(0);
+        const u32Start = performance.now();
+        for (let i = 0; i < N; i++) {
+            u32View.id = i;
+            u32View.flags = i;
+            u32View.health = i;
+            u32View.pos = 3.14;
+            u32Sink = (u32Sink + u32View.id + u32View.flags + u32View.health + (u32View.pos | 0)) | 0;
+        }
+        const u32Elapsed = performance.now() - u32Start;
+
+        console.log(`\n  ⚡ [DataViewPacker] 1,000,000 cycles (8M ops): ${dvElapsed.toFixed(2)} ms (${((N * 8) / (dvElapsed / 1000) / 1_000_000).toFixed(2)}M ops/sec)`);
+        console.log(`  ⚡ [Uint32Packer]   1,000,000 cycles (8M ops): ${u32Elapsed.toFixed(2)} ms (${((N * 8) / (u32Elapsed / 1000) / 1_000_000).toFixed(2)}M ops/sec)`);
+        console.log(`  ⚡ Speedup: ${(dvElapsed / u32Elapsed).toFixed(2)}x faster\n`);
+
+        expect(u32Sink).toBe(dvSink);
+        expect(dvElapsed).toBeGreaterThan(0);
+        expect(u32Elapsed).toBeGreaterThan(0);
     });
 
     it("verifies JSON serialization and deserialization (compact format round-tripping)", () => {
