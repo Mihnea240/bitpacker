@@ -6,14 +6,8 @@ Bit-packing engine for typed binary buffers on the CPU (`Uint32Array`, `DataView
 
 ## Installation
 
-Install directly from GitHub:
-
 ```bash
-# Pinned version (recommended)
-npm install github:<username>/bitpacker#v2.0.0
-
-# Bleeding-edge from main
-npm install github:<username>/bitpacker
+npm install github:Mihnea240/bitpacker
 ```
 
 For GPU shader support (`TSLPacker`), `three` is an optional peer dependency:
