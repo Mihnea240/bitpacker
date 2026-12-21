@@ -57,8 +57,6 @@ export class ArrayType<TElem extends DataType = DataType> extends DataType {
     readonly elementType: TElem;
     readonly length: number;
 
-    public firstBucketCount: number = 0;
-    public firstBucketPadding: number = 0;
     public elementsPerBucket: number = 0;
     public bucketsPerElement: number = 0;
     public leftOverInBucket: number = 0;
@@ -72,17 +70,19 @@ export class ArrayType<TElem extends DataType = DataType> extends DataType {
     updateOffsets(baseOffset: number) {
         this.elementType.updateOffsets(0);
         const elemSize = this.elementType.SIZE;
-        const space = 32 - (baseOffset & 31);
 
-        if (space < elemSize) {
-            baseOffset = (1 + (baseOffset >> 5)) << 5;
-        } else if (space % elemSize !== 0) {
-            baseOffset += space % elemSize;
+        if (baseOffset & 31) {
+            const space = 32 - (baseOffset & 31);
+            if (space < elemSize) {
+                baseOffset = (1 + (baseOffset >> 5)) << 5;
+            } else if (space % elemSize !== 0) {
+                baseOffset += space % elemSize;
+            }
         }
 
         this.elementsPerBucket = Math.floor(32 / elemSize) || 1;
         this.bucketsPerElement = Math.ceil(elemSize / 32);
-        this.leftOverInBucket = (this.bucketsPerElement * 32) - elemSize;
+        this.leftOverInBucket = (this.bucketsPerElement * 32) - (elemSize * this.elementsPerBucket);
 
         this.offset = baseOffset;
 
@@ -93,11 +93,9 @@ export class ArrayType<TElem extends DataType = DataType> extends DataType {
 
     getElementOffset(index: number) {
         const elemSize = this.elementType.SIZE;
-        const { firstBucketCount, leftOverInBucket, elementsPerBucket } = this;
-        let offset = this.offset;
+        const { leftOverInBucket, elementsPerBucket } = this;
 
-        const alignedIndex = index - firstBucketCount;
-        return offset + (alignedIndex * elemSize) + Math.floor(alignedIndex / elementsPerBucket) * leftOverInBucket;
+        return this.offset + (index * elemSize) + Math.floor(index / elementsPerBucket) * leftOverInBucket;
     }
 
     override clone(): this {

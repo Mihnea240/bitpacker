@@ -40,29 +40,26 @@ export class TSLPacker<T extends Struct<Record<string, DataType>> = Struct<Recor
 
     getArrayElementOffset(array: ArrayType, index: NumberNode): NumberNode {
         const elemSize = array.elementType.SIZE;
-        const { firstBucketCount, leftOverInBucket, elementsPerBucket } = array;
+        const { leftOverInBucket, elementsPerBucket } = array;
 
         if (typeof index === "number") {
-            const alignedIndex = index - firstBucketCount;
-            return alignedIndex * elemSize + Math.floor(alignedIndex / elementsPerBucket) * leftOverInBucket;
+            return index * elemSize + Math.floor(index / elementsPerBucket) * leftOverInBucket;
         }
 
-        const numIndex = index;
-        const alignedIndex = firstBucketCount > 0 ? numIndex.sub(firstBucketCount) : index;
         const isPowerOfTwo = (elemSize & (elemSize - 1)) === 0 && elemSize > 0;
 
         let offsetInElements: NumberNode;
         if (elemSize === 1) {
-            offsetInElements = alignedIndex;
+            offsetInElements = index;
         } else if (isPowerOfTwo) {
-            offsetInElements = alignedIndex.shiftLeft(Math.log2(elemSize));
+            offsetInElements = index.shiftLeft(Math.log2(elemSize));
         } else {
-            offsetInElements = alignedIndex.mul(elemSize);
+            offsetInElements = index.mul(elemSize);
         }
 
         const bucketPadding: NumberNode =
             leftOverInBucket > 0
-                ? alignedIndex.div(elementsPerBucket).mul(leftOverInBucket)
+                ? index.div(elementsPerBucket).mul(leftOverInBucket)
                 : 0;
 
         return bucketPadding !== 0

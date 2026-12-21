@@ -55,7 +55,7 @@ Arrays (`ArrayType`) follow deterministic alignment rules:
 2. **Bucket Pre-Padding**: If the bucket has room for elements but leaves a remainder that does not divide evenly (`space % elemSize !== 0`), the start offset shifts forward by `space % elemSize`. This guarantees elements pack flush against the bucket boundary without fractional leftover bits.
 3. **Element Striding**:
    - `elementsPerBucket = Math.floor(32 / elemSize) || 1`
-   - `leftOverInBucket = (bucketsPerElement * 32) - elemSize`
+   - `leftOverInBucket = (bucketsPerElement * 32) - (elemSize * elementsPerBucket)`
    Elements never straddle bucket boundaries. Leftover bits at the end of each bucket are skipped automatically.
 
 ---

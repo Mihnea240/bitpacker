@@ -60,10 +60,8 @@ export class DataViewPacker<T extends Struct<any> = Struct<any>> {
         const elemSize = array.elementType.SIZE;
         const elementsPerBucket = array.elementsPerBucket;
         const leftOverInBucket = array.leftOverInBucket;
-        const firstBucketCount = array.firstBucketCount;
-        const alignedIndex = index - firstBucketCount;
 
-        return (alignedIndex * elemSize) + Math.floor(alignedIndex / elementsPerBucket) * leftOverInBucket;
+        return (index * elemSize) + Math.floor(index / elementsPerBucket) * leftOverInBucket;
     }
 
     // --- Memory Access Hooks ---
@@ -296,10 +294,10 @@ export class DataViewPacker<T extends Struct<any> = Struct<any>> {
 
     private getArrayOffsetExpr(array: ArrayType): string {
         const elemSize = array.elementType.SIZE;
-        if (array.leftOverInBucket === 0 && array.firstBucketCount === 0) {
+        if (array.leftOverInBucket === 0) {
             return `this[$baseOffset] + (index * ${elemSize})`;
         }
-        return `this[$baseOffset] + ((index - ${array.firstBucketCount}) * ${elemSize}) + (Math.floor((index - ${array.firstBucketCount}) / ${array.elementsPerBucket}) * ${array.leftOverInBucket})`;
+        return `this[$baseOffset] + (index * ${elemSize}) + (Math.floor(index / ${array.elementsPerBucket}) * ${array.leftOverInBucket})`;
     }
 
     getArrayElement(array: ArrayType): CPUArrayGetter {

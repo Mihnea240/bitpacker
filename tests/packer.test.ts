@@ -80,15 +80,17 @@ describe("BitPacker Memory Layout & Offset Accuracy Test Suite", () => {
         expect(packer.struct.fields.arr.getElementOffset(1)).toBe(33);
         expect(packer.struct.fields.arr.getElementOffset(2)).toBe(65);
 
+        view.flag = 1;
         view.arr.set(0, 0x55555555 & 0x7FFFFFFF); // 0x55555555
         view.arr.set(1, 0x2AAAAAAA & 0x7FFFFFFF); // 0x2AAAAAAA
         view.arr.set(2, 0x7FFFFFFF);              // All 31 bits set
 
+        expect(view.flag).toBe(1);
         expect(view.arr.get(0)).toBe(0x55555555 & 0x7FFFFFFF);
         expect(view.arr.get(1)).toBe(0x2AAAAAAA & 0x7FFFFFFF);
         expect(view.arr.get(2)).toBe(0x7FFFFFFF);
 
-        expect(readUint32LE(buffer, 0)).toBe(0x55555555);
+        expect(readUint32LE(buffer, 0)).toBe(0xD5555555);
         expect(readUint32LE(buffer, 4)).toBe(0x2AAAAAAA);
         expect(readUint32LE(buffer, 8)).toBe(0x7FFFFFFF);
     });
@@ -143,13 +145,12 @@ describe("BitPacker Memory Layout & Offset Accuracy Test Suite", () => {
         const { buffer, view, packer } = createDataViewPacker(schema, true, true);
 
         expect(packer.struct.fields.data.offset).toBe(16);
-        expect(packer.struct.fields.data.firstBucketCount).toBe(0);
-        expect(packer.struct.fields.data.firstBucketPadding).toBe(0);
+        expect(packer.struct.fields.data.leftOverInBucket).toBe(0);
         expect(packer.struct.fields.data.getElementOffset(0)).toBe(16);
         expect(packer.struct.fields.data.getElementOffset(1)).toBe(24);
         expect(packer.struct.fields.data.getElementOffset(2)).toBe(32);
         expect(packer.struct.fields.data.getElementOffset(3)).toBe(40);
-        expect(packer.struct.fields.data.getElementOffset(4)).toBe(72);
+        expect(packer.struct.fields.data.getElementOffset(4)).toBe(48);
 
         view.prefix = 0x123;
         view.data.set(0, 0xAA);
@@ -168,10 +169,8 @@ describe("BitPacker Memory Layout & Offset Accuracy Test Suite", () => {
         // Verification of raw buffer contents:
         // Bucket 0: (0x123 << 20) | (0xAA << 8) | 0xBB = 0x1230AABB
         expect(readUint32LE(buffer, 0)).toBe(0x1230AABB);
-        // Bucket 1: (0xCC << 24) | (0xDD << 16) = 0xCCDD0000
-        expect(readUint32LE(buffer, 4)).toBe(0xCCDD0000);
-        // Bucket 2: (0xEE << 16) = 0x00EE0000
-        expect(readUint32LE(buffer, 8)).toBe(0x00EE0000);
+        // Bucket 1: (0xCC << 24) | (0xDD << 16) | (0xEE << 8) = 0xCCDDEE00
+        expect(readUint32LE(buffer, 4)).toBe(0xCCDDEE00);
     });
 
     it("verifies LSB-first vs MSB-first packing at raw bit positions", () => {
@@ -264,31 +263,59 @@ describe("BitPacker Memory Layout & Offset Accuracy Test Suite", () => {
         expect(tslView.particles.get(mockNode()).life).toBeDefined();
     });
 
-    it("verifies unaligned array with non-divisor element size shifts to next bucket boundary", () => {
-        const schema = new Struct({
+    it("verifies unaligned array mid-bucket alignment, pre-padding, and bucket spilling", () => {
+        // Case 1: space (20) is an exact multiple of elemSize (10) -> starts at bit 12
+        const exactFit = new Struct({
             prefix: new Bit(12),
-            data: new ArrayType(new Bit(10), 3)
+            data: new ArrayType(new Bit(10), 6)
         });
 
-        expect(schema.fields.prefix.offset).toBe(0);
-        expect(schema.fields.data.offset).toBe(12);
-        expect(schema.fields.data.firstBucketCount).toBe(0);
-        expect(schema.fields.data.leftOverInBucket).toBe(22);
+        expect(exactFit.fields.prefix.offset).toBe(0);
+        expect(exactFit.fields.data.offset).toBe(12);
+        expect(exactFit.fields.data.leftOverInBucket).toBe(2);
+        expect(exactFit.fields.data.getElementOffset(0)).toBe(12);
+        expect(exactFit.fields.data.getElementOffset(1)).toBe(22);
+        expect(exactFit.fields.data.getElementOffset(2)).toBe(32);
+        expect(exactFit.fields.data.getElementOffset(3)).toBe(44);
+        expect(exactFit.fields.data.getElementOffset(4)).toBe(54);
+        expect(exactFit.fields.data.getElementOffset(5)).toBe(64);
 
-        const { view, buffer } = createDataViewPacker(schema, true, true);
-
+        const { view, buffer } = createDataViewPacker(exactFit, true, true);
         view.prefix = 0x123;
         view.data.set(0, 0x2AA);
         view.data.set(1, 0x155);
         view.data.set(2, 0x3FF);
+        view.data.set(3, 0x111);
+        view.data.set(4, 0x222);
+        view.data.set(5, 0x333);
 
         expect(view.prefix).toBe(0x123);
         expect(view.data.get(0)).toBe(0x2AA);
         expect(view.data.get(1)).toBe(0x155);
         expect(view.data.get(2)).toBe(0x3FF);
-
+        expect(view.data.get(3)).toBe(0x111);
+        expect(view.data.get(4)).toBe(0x222);
+        expect(view.data.get(5)).toBe(0x333);
         expect(readUint32LE(buffer, 0)).toBe(0x123AA955);
-        expect(readUint32LE(buffer, 4)).toBe(0xFFC00000);
+
+        // Case 2: space (21) % elemSize (10) = 1 -> pre-pads 1 bit to offset 12
+        const prePadded = new Struct({
+            prefix: new Bit(11),
+            data: new ArrayType(new Bit(10), 4)
+        });
+        expect(prePadded.fields.data.offset).toBe(12);
+        expect(prePadded.fields.data.getElementOffset(2)).toBe(32);
+        expect(prePadded.fields.data.getElementOffset(3)).toBe(44);
+
+        // Case 3: space (7) < elemSize (10) -> spills to next bucket boundary (offset 32)
+        const spilled = new Struct({
+            prefix: new Bit(25),
+            data: new ArrayType(new Bit(10), 4)
+        });
+        expect(spilled.fields.data.offset).toBe(32);
+        expect(spilled.fields.data.getElementOffset(0)).toBe(32);
+        expect(spilled.fields.data.getElementOffset(2)).toBe(52);
+        expect(spilled.fields.data.getElementOffset(3)).toBe(64);
     });
 
     it("verifies deeply nested struct array flyweight cursor identities", () => {
@@ -906,5 +933,100 @@ describe("BitPacker Memory Layout & Offset Accuracy Test Suite", () => {
         expect(view.vectors.get(1).y).toBe(40);
         expect(view.vectors.get(2).x).toBe(50);
         expect(view.vectors.get(2).y).toBe(60);
+    });
+
+    it("verifies multi-bucket packing for small-element arrays (BitArray and 10-bit arrays)", () => {
+        const BitArraySchema = new Struct({
+            bits: new ArrayType(new Bit(1), 70)
+        });
+
+        expect(BitArraySchema.fields.bits.elementsPerBucket).toBe(32);
+        expect(BitArraySchema.fields.bits.leftOverInBucket).toBe(0);
+        expect(BitArraySchema.fields.bits.getElementOffset(0)).toBe(0);
+        expect(BitArraySchema.fields.bits.getElementOffset(31)).toBe(31);
+        expect(BitArraySchema.fields.bits.getElementOffset(32)).toBe(32);
+        expect(BitArraySchema.fields.bits.getElementOffset(64)).toBe(64);
+        expect(BitArraySchema.SIZE).toBe(70);
+        expect(BitArraySchema.bucketStride).toBe(3);
+
+        const bitPacker = new Uint32Packer(BitArraySchema);
+        bitPacker.setBuffer();
+        for (let i = 0; i < 70; i++) {
+            bitPacker.view.bits.set(i, i % 3 === 0 ? 1 : 0);
+        }
+        for (let i = 0; i < 70; i++) {
+            expect(bitPacker.view.bits.get(i)).toBe(i % 3 === 0 ? 1 : 0);
+        }
+
+        const TenBitSchema = new Struct({
+            vals: new ArrayType(new Bit(10), 7)
+        });
+
+        // 3 elements per 32-bit bucket = 30 bits used, 2 leftover bits at end of each bucket
+        expect(TenBitSchema.fields.vals.offset).toBe(0);
+        expect(TenBitSchema.fields.vals.elementsPerBucket).toBe(3);
+        expect(TenBitSchema.fields.vals.leftOverInBucket).toBe(2);
+        expect(TenBitSchema.fields.vals.getElementOffset(0)).toBe(0);
+        expect(TenBitSchema.fields.vals.getElementOffset(2)).toBe(20);
+        expect(TenBitSchema.fields.vals.getElementOffset(3)).toBe(32);
+        expect(TenBitSchema.fields.vals.getElementOffset(5)).toBe(52);
+        expect(TenBitSchema.fields.vals.getElementOffset(6)).toBe(64);
+        expect(TenBitSchema.offset).toBe(0);
+        expect(TenBitSchema.SIZE).toBe(74);
+        expect(TenBitSchema.bucketStride).toBe(3);
+
+        const tenPacker = new Uint32Packer(TenBitSchema);
+        tenPacker.setBuffer();
+        for (let i = 0; i < 7; i++) {
+            tenPacker.view.vals.set(i, (i + 1) * 100);
+        }
+        for (let i = 0; i < 7; i++) {
+            expect(tenPacker.view.vals.get(i)).toBe((i + 1) * 100);
+        }
+
+        // Regression: bucket-aligned non-divisor array (Bit(17) x 2) followed by trailing field
+        const Bit17Schema = new Struct({
+            a: new ArrayType(new Bit(17), 2),
+            b: new Bit(1),
+        });
+        expect(Bit17Schema.offset).toBe(0);
+        expect(Bit17Schema.fields.a.offset).toBe(0);
+        expect(Bit17Schema.fields.a.getElementOffset(0)).toBe(0);
+        expect(Bit17Schema.fields.a.getElementOffset(1)).toBe(32);
+        expect(Bit17Schema.fields.b.offset).toBe(49);
+        expect(Bit17Schema.SIZE).toBe(50);
+        expect(Bit17Schema.bucketStride).toBe(2);
+
+        const { view: b17View } = createDataViewPacker(Bit17Schema, true, true);
+        b17View.a.set(0, 0x1ABCD);
+        b17View.a.set(1, 0x15555);
+        b17View.b = 1;
+        expect(b17View.a.get(0)).toBe(0x1ABCD);
+        expect(b17View.a.get(1)).toBe(0x15555);
+        expect(b17View.b).toBe(1);
+
+        // Regression: bucket-aligned array with elemSize > 32 starts at offset 0 (no skipped bucket 0)
+        const FortyBitStruct = new Struct({
+            hi: new Uint32(),
+            lo: new Bit(8),
+        });
+        const WideArraySchema = new Struct({
+            arr: new ArrayType(FortyBitStruct, 2),
+        });
+        expect(WideArraySchema.offset).toBe(0);
+        expect(WideArraySchema.fields.arr.offset).toBe(0);
+        expect(WideArraySchema.fields.arr.getElementOffset(0)).toBe(0);
+        expect(WideArraySchema.fields.arr.getElementOffset(1)).toBe(64);
+        expect(WideArraySchema.bucketStride).toBe(4);
+
+        const { view: wideView } = createDataViewPacker(WideArraySchema, true, true);
+        wideView.arr.get(0).hi = 0x11223344;
+        wideView.arr.get(0).lo = 0xAA;
+        wideView.arr.get(1).hi = 0x55667788;
+        wideView.arr.get(1).lo = 0xBB;
+        expect(wideView.arr.get(0).hi).toBe(0x11223344);
+        expect(wideView.arr.get(0).lo).toBe(0xAA);
+        expect(wideView.arr.get(1).hi).toBe(0x55667788);
+        expect(wideView.arr.get(1).lo).toBe(0xBB);
     });
 });
